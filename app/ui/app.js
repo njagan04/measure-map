@@ -18,6 +18,7 @@ let view = "report";
 let page = null; // the page on screen
 let focus = null; // the lineage on screen, or null when a whole page is shown
 let turn = 0; // counts moves, so a slow answer never pulls the person back
+let queries = []; // what the Query pane shows for the lineage on screen
 let past = []; // what was focused before, for Back
 let open = new Set(); // unfolded tables
 let info = new Map(); // id -> measure, column, table or visual, with its type
@@ -76,7 +77,7 @@ function show(data) {
 // --------------------------------------------------------------------- frame
 function render() {
   const panes = model && view !== "compare";
-  $("data").hidden = !panes;
+  $("data").hidden = $("query").hidden = !panes;
   $("tabs").hidden = !panes || view !== "report";
   $("file").textContent = model ? model.name : "";
   $("refresh").disabled = !model;
@@ -88,6 +89,8 @@ function render() {
   if (view === "compare") return renderCompare();
   if (!model) return renderWelcome();
   renderData();
+  queries = [];
+  showQuery();
   if (view === "model") return renderModel();
   renderTabs();
   if (!focus) renderPage();
@@ -132,6 +135,25 @@ function renderData() {
     if (unfolded) rows.push(h("div", { class: "kids" }, ms.map((m) => item(m, "MEASURE", m.unused ? "unused" : m.used_by_visuals)), cs.map((c) => item(c, "COLUMN", c.used ? null : "unused"))));
   }
   $("tree").replaceChildren(...(rows.length ? rows : [h("p", { class: "soft" }, "Nothing found.")]));
+}
+
+// ----------------------------------------------------------------- the Query pane
+/** The formula of a measure, column or table, or the sum a visual makes itself (`opens` is then the column). */
+function queryOf({ id, opens }) {
+  const x = info.get(opens || id), table = info.get(x?.table);
+  if (!x) return h("p", { class: "bad" }, "The report uses this field, but the model doesn't have it.");
+  const own = x.expression && [h("h3", {}, language(x)), code(x.expression.trim())];
+  const from = x.type === "COLUMN" && !own && table?.expression && [h("p", { class: "soft" }, `Comes with the table ${table.name}:`), h("h3", {}, language(table)), code(table.expression.trim())];
+  if (opens) return [h("h3", {}, "DAX"), code(id), h("p", { class: "soft" }, "No written measure: the visual adds up this column itself."), own || from];
+  return own || from || h("p", { class: "soft" }, "The file has no query for this.");
+}
+/** Shows the query of one field, or of everything on screen: open for what a visual shows, unless that is a long list. */
+function showQuery(one) {
+  const list = one ? [one] : queries, few = queries.filter((q) => q.main).length <= 4;
+  $("formula").replaceChildren(...(list.length ? list.map((q) =>
+    h("details", { open: !!one || (few && !!q.main) }, h("summary", { title: q.name }, icon(q.type), h("b", {}, q.name)), queryOf(q)))
+    : [h("p", { class: "soft" }, "Click a visual, measure, column or table to see its query here.")]));
+  $("query").scrollTop = 0;
 }
 
 // ----------------------------------------------------------------- navigation
@@ -238,12 +260,12 @@ function cardsOf(nodes, laneOf) {
   return lanes;
 }
 
-function laneEl(title, cards, tag, below) {
-  return h("div", { class: `lane ${below ? "wide" : ""}` }, h("h3", {}, title), cards.map((c) =>
+function laneEl(title, cards, tag) {
+  return h("div", { class: "lane" }, h("h3", {}, title), cards.map((c) =>
     h("div", { class: `card ${c.id === "?" ? "gone" : ""}` },
       h("button", { class: "head", "data-node": c.id, "data-alone": c.id, disabled: c.id === "?" || c.plain, title: c.name }, icon("TABLE"), h("span", {}, c.name)),
       c.source && h("div", { class: "source", title: info.get(c.id)?.source }, c.source),
-      c.rows.map((n) => [h("button", { class: "field", "data-node": n.id, title: n.opens || info.has(n.id) ? n.name : `${n.name}\nThe report uses this field, but the model doesn't have it`, "data-alone": n.opens || n.id }, icon(n.type), h("span", {}, n.name), tag?.(n) && h("small", {}, tag(n))), below && below(n)]))));
+      c.rows.map((n) => h("button", { class: "field", "data-node": n.id, title: n.opens || info.has(n.id) ? n.name : `${n.name}\nThe report uses this field, but the model doesn't have it`, "data-alone": n.opens || n.id }, icon(n.type), h("span", {}, n.name), tag?.(n) && h("small", {}, tag(n)))))));
 }
 /** What a link says, read from left to right. */
 function meaning(edge, to) {
@@ -290,6 +312,8 @@ function wires(board, edges) {
       const old = out.get(d);
       out.set(d, { hot, filter: e.filter && (old?.filter ?? true), edges: [...(old?.edges || []), e] });
     }
+    svg.setAttribute("width", 0); // or its old size would count as content
+    svg.setAttribute("height", 0);
     svg.setAttribute("width", board.scrollWidth);
     svg.setAttribute("height", board.scrollHeight);
     svg.replaceChildren(...[...out].sort((a, b) => !!a[1].hot - !!b[1].hot).flatMap(([d, x]) => [
@@ -319,7 +343,7 @@ function wires(board, edges) {
     board.querySelectorAll("[data-node]").forEach((el) => el.classList.toggle("near", !!near?.has(el.dataset.node)));
     paint();
   }
-  board.addEventListener("toggle", paint, true); // a formula was opened or closed
+  new ResizeObserver(paint).observe(board); // the window or the Query pane got another size
   board.addEventListener("scroll", () => requestAnimationFrame(paint)); // the visual stays put while the cards scroll
   board.querySelectorAll("button[data-node]").forEach((el) => { // pointing at a field shows its path
     el.addEventListener("mouseenter", () => line || kept || mark(el.dataset.node));
@@ -331,24 +355,23 @@ function wires(board, edges) {
     else if (!e.target.closest("button, .pop")) mark(null);
   });
   paint();
-  /** Leaves only one field on the board: what it is built from, what is built from it here, and its formula. */
+  /** Leaves only one field on the board: what it is built from and what is built from it here. Its formula is in the Query pane. */
   function only(el) {
     mark(null);
     board.querySelectorAll(".away, .alone").forEach((x) => x.classList.remove("away", "alone"));
-    board.querySelectorAll(".dax.extra").forEach((x) => x.remove());
     board.parentElement.querySelector(".only-bar")?.remove();
     kept = null;
     board.classList.toggle("only", !!el);
-    if (!el) return paint();
+    if (!el) { showQuery(); return paint(); }
     const head = el.classList.contains("head"), x = info.get(el.dataset.alone);
     kept = walk(head ? [...el.closest(".card").querySelectorAll("[data-node]")].map((n) => n.dataset.node) : [el.dataset.node]); // a table stands for its fields here
     const gone = (n) => !kept.ids.has(n.dataset.node);
-    board.querySelectorAll(".field").forEach((n) => { if (gone(n)) { n.classList.add("away"); if (n.nextElementSibling?.matches(".dax")) n.nextElementSibling.classList.add("away"); } });
+    board.querySelectorAll(".field").forEach((n) => { n.classList.toggle("away", gone(n)); });
     for (const box of [".card:not(.me)", ".thumb", ".lane:not(.self)"]) board.querySelectorAll(box).forEach((b) => b.classList.toggle("away", ![...b.querySelectorAll("[data-node]")].some((n) => !gone(n))));
     el.classList.add("alone");
-    if (el.nextElementSibling?.matches(".dax")) el.nextElementSibling.open = true;
-    else if (x?.expression) el.after(h("details", { class: "dax extra", open: true }, h("summary", {}, language(x)), code(x.expression.trim())));
-    board.before(h("div", { class: "only-bar", role: "status" }, h("span", {}, "Showing only ", h("b", {}, el.querySelector("span:not(.icon)").textContent)),
+    const name = el.querySelector("span:not(.icon)").textContent, node = el.dataset.node;
+    showQuery({ id: node, name, type: node === x?.id ? x.type : x ? "MEASURE" : "MISSING", opens: x && node !== x.id && x.id });
+    board.before(h("div", { class: "only-bar", role: "status" }, h("span", {}, "Showing only ", h("b", {}, name)),
       h("button", { class: "tool", onclick: () => only(null) }, "Show everything"),
       x && h("button", { class: "tool", onclick: () => go(x.id) }, "Everywhere it is used →")));
     board.scrollTop = board.scrollLeft = 0;
@@ -380,28 +403,24 @@ function renderVisual() {
   const summed = new Map([...own.values()].map((o) => [o.opens, o.id]));
   const edges = focus.edges.flatMap((e) => (e.to === v.id && !e.filter && summed.has(e.from) ? [{ ...e, to: summed.get(e.from) }, { ...e, from: summed.get(e.from) }] : [e]));
   const tag = (n) => (n.opens ? null : !direct.has(n.id) ? (n.type === "MEASURE" ? "indirect" : null) : shown.has(n.id) ? null : direct.get(n.id).filter ? "filter" : "title or format");
-  /** The formula under a measure: open for what the visual shows, unless that is a long list. */
-  const formula = (n) => {
-    const text = n.opens ? n.id : info.get(n.id)?.expression;
-    if (!text) return null;
-    const from = n.opens && info.get(n.opens), table = from && info.get(from.table);
-    const made = from?.expression ? ["The column is calculated:", from.expression] : table?.kind === "calculated" && table.expression ? [`${table.name} is made with this DAX:`, table.expression] : null;
-    const few = own.size + v.parts.filter((p) => p.measure && !p.function).length <= 4;
-    return h("details", { class: "dax", open: few && (n.opens || shown.has(n.id)) }, h("summary", {}, "DAX"), code(text.trim()), made && [h("p", { class: "soft" }, made[0]), code(made[1].trim())]);
-  };
   const count = (type) => [...direct.keys()].filter((id) => (info.get(id)?.type ?? "MISSING") === type).length;
-  const gone = count("MISSING"), [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], scale = Math.min(540 / w, 420 / height, 1.7);
+  const gone = count("MISSING"), [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], room = Math.max(340, Math.min(540, $("view").clientWidth - 76 - lanes.size * 220));
+  const scale = Math.min(room / w, 420 / height, 1.7);
   const stage = h("div", { class: "stage", "data-node": v.id, css: { width: `${w * scale}px`, height: `${height * scale}px` } }, visualBox({ ...v, box: [0, 0, w, height] }, { css: null }));
   stage.firstChild.style.transform = `scale(${scale})`;
   const board = h("div", { class: "board" },
-    ["Tables and columns", "Measures"].filter((l) => lanes.has(l)).map((l) => laneEl(l, lanes.get(l), tag, l === "Measures" && formula)),
+    ["Tables and columns", "Measures"].filter((l) => lanes.has(l)).map((l) => laneEl(l, lanes.get(l), tag)),
     h("div", { class: "right" }, stage, h("div", { class: "facts" },
       h("p", {}, `Uses ${plural(count("MEASURE"), "measure")} and ${plural(count("COLUMN"), "column")}.`),
-      own.size > 0 && h("p", {}, "It adds up a column itself, without a written measure. The left side shows the DAX that does the same."),
+      own.size > 0 && h("p", {}, "It adds up a column itself, without a written measure. The Query pane shows the DAX that does the same."),
       gone > 0 && h("p", { class: "bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`),
       h("p", { class: "soft" }, "Click a field to see only that one here. The Data list on the right shows everywhere it is used."))));
   $("view").replaceChildren(h("div", { class: "sheet" }, header(v.title, `Visual on ${v.page.name}`, "Built from  →"), board));
   wires(board, edges);
+  const measures = focus.nodes.filter((n) => n.type === "MEASURE").map((n) => ({ ...n, main: shown.has(n.id) }));
+  queries = [...own.values()].map((o) => ({ ...o, main: true })).concat(measures.sort((a, b) => b.main - a.main));
+  if (!queries.length) queries = v.shows.filter((id) => info.has(id)).map((id) => ({ ...info.get(id), main: true })); // a slicer, for example
+  showQuery();
 }
 
 // ------------------------------------------------- one measure, column or table
@@ -431,7 +450,7 @@ function renderField() {
     const lit = new Set(visuals.map((v) => v.id));
     return h("div", { class: `thumb ${sure ? "" : "maybe"}` },
       h("button", { class: "thumb-name", title: `Open ${p.name}`, onclick: () => { turn++; page = p; focus = null; past = []; render(); } }, h("b", {}, p.name), h("span", { class: "soft" }, plural(visuals.length, "visual"))),
-      paper(p, 298 / p.size[0], (v) => h("i", { class: `spot ${lit.has(v.id) ? "lit" : ""}` })),
+      paper(p, 238 / p.size[0], (v) => h("i", { class: `spot ${lit.has(v.id) ? "lit" : ""}` })),
       visuals.map((v) => h("button", { class: "field result", "data-node": sure ? v.id : null, title: v.title, onclick: (e) => go(v.id, e.currentTarget) }, icon("VISUAL"), h("span", {}, v.title), sure && !direct.has(v.id) && x.type !== "TABLE" ? h("small", {}, "indirect") : v.hidden && h("small", {}, "hidden"))));
   };
   const risk = focus.impact.risk;
@@ -442,7 +461,6 @@ function renderField() {
         h("div", { class: "fact-head" }, icon(x.type), h("b", {}, x.name)),
         x.description && h("p", {}, x.description),
         x.unresolved?.length > 0 && h("p", { class: "bad" }, `Not found in the model: ${x.unresolved.join(", ")}`),
-        x.expression && [h("h3", {}, language(x)), code(x.expression.trim())],
         x.explanation && h("p", {}, x.explanation),
         x.source && h("p", { class: "soft" }, `Loaded from ${x.source}`),
         h("p", {}, h("span", { class: `risk ${risk}` }, `${risk.toLowerCase()} risk to change`)),
@@ -453,6 +471,8 @@ function renderField() {
   $("view").replaceChildren(h("div", { class: "sheet" }, header(x.name, x.type === "TABLE" ? "Table" : `${x.type === "MEASURE" ? "Measure" : "Column"} in ${info.get(x.table)?.name}`, users.size ? "Click a visual to open it" : ""), board));
   const home = (id) => (own.has(id) ? x.id : id); // a table's columns are the table itself here
   wires(board, focus.edges.map((e) => ({ ...e, from: home(e.from), to: home(e.to), real: e })));
+  queries = [{ ...x, main: true }];
+  showQuery();
 }
 
 // --------------------------------------------------------------------- model
