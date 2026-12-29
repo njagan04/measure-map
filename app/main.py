@@ -16,29 +16,23 @@ from typing import Any
 from app.connectors.look import read_image
 from app.connectors.model_file import MODEL_FILES, LoadedModel
 from app.engine.data_reconciliation import reconcile_datasets
-from app.engine.excel_export import export_data_reconciliation, export_rows
 from app.engine.extraction import build_graph
 from app.engine.graph_store import GraphStore
 from app.engine.library import Library
 from app.engine.mapping import suggest_mapping
 from app.engine.model_insights import build_overview
 from app.engine.trace import trace
-from app.models.data_reconciliation import DataReconciliation, ReconciliationConfig
+from app.models.data_reconciliation import ReconciliationConfig
 from app.sources.files import SUPPORTED_EXTENSIONS, list_sheets, read_dataset
 
 UI = Path(__file__).parent / "ui" / "index.html"
-SHOWN_ROWS = 1000  # the Excel export has every row
+SHOWN_ROWS = 1000  # the page gets slow with more
 SIDES = ("left", "right")
 
 
 def data_folder() -> Path:
     custom = os.environ.get("MEASURE_MAP_DATA_DIR")
     return Path(custom) if custom else Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Measure Map"
-
-
-def safe_name(name: str) -> str:
-    """A file name Windows accepts, from a name in the report."""
-    return "".join("_" if c in '<>:"/\\|?*' or ord(c) < 32 else c for c in name)[:100]
 
 
 class Api:
@@ -53,12 +47,11 @@ class Api:
         self._model: LoadedModel | None = None
         self._graph: GraphStore | None = None
         self._files: dict[str, Path] = {}
-        self._result: DataReconciliation | None = None
 
     # ------------------------------------------------------- power bi file
     def start(self) -> dict | None:
-        """A file given when the app was started (dropped on its icon)."""
-        path, self._start = self._start, None
+        """The file given when the app was started (dropped on its icon), or the open one when the page is loaded again."""
+        path, self._start = self._start or self._path, None
         return self._load(path) if path else None
 
     def recent(self) -> list[dict]:
@@ -84,27 +77,6 @@ class Api:
         if self._graph is None:
             raise ValueError("Open a Power BI file first.")
         return trace(self._graph, node_id)
-
-    def export_lineage(self, node_id: str) -> str | None:
-        result = self.trace(node_id)
-        path = self._save_as(f"{result['name']} lineage")
-        if path is None:
-            return None
-        groups = [
-            ("Comes from", [n for n in result["nodes"] if n["side"] == "up"]),
-            ("On this page", [n for n in result["nodes"] if n["side"] == "root" and n["id"] != node_id]),
-            ("Used by", [n for n in result["nodes"] if n["side"] == "down"]),
-            ("May be affected", result["impact"]["maybe"] if result["impact"] else []),
-        ]
-        formulas = {m.id: m.dax_expression for m in self._model.measures}
-        rows = [
-            [how, n["type"].replace("_", " ").title(), n["name"], n["where"] or "", formulas.get(n["id"], "")]
-            for how, nodes in groups
-            for n in sorted(nodes, key=lambda n: (n["type"], n["where"] or "", n["name"]))
-        ]
-        headers = ["How", "Type", "Name", "Page or table", "Formula"]
-        export_rows(f"{result['name']} ({result['type'].lower()})", headers, rows, str(path))
-        return str(path)
 
     def _load(self, path: Path, reread: bool = False) -> dict:
         with self._lock:
@@ -142,24 +114,15 @@ class Api:
             "notes": left.warnings + right.warnings,
             "result": None,
         }
-        self._result = None
         if chosen.value_columns:
-            self._result = reconcile_datasets(left, right, chosen)
-            out["result"] = self._result.model_dump(mode="json", exclude={"rows", "config"}) | {
-                "keys": self._result.key_labels(),
-                "values": self._result.value_labels(),
-                "rows": [r.model_dump(mode="json") for r in self._result.rows[:SHOWN_ROWS]],
-                "row_count": len(self._result.rows),
+            result = reconcile_datasets(left, right, chosen)
+            out["result"] = result.model_dump(mode="json", exclude={"rows", "config"}) | {
+                "keys": result.key_labels(),
+                "values": result.value_labels(),
+                "rows": [r.model_dump(mode="json") for r in result.rows[:SHOWN_ROWS]],
+                "row_count": len(result.rows),
             }
         return out
-
-    def export_compare(self) -> str | None:
-        if self._result is None:
-            raise ValueError("Compare two files first.")
-        path = self._save_as("Comparison")
-        if path:
-            export_data_reconciliation(self._result, str(path))
-        return str(path) if path else None
 
     # ------------------------------------------------------------ dialogs
     def _pick(self, label: str, extensions: list[str] | tuple[str, ...]) -> Path | None:
@@ -168,16 +131,6 @@ class Api:
         kinds = (f"{label} ({';'.join('*' + e for e in extensions)})",)
         picked = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=kinds)
         return Path(picked[0]) if picked else None
-
-    def _save_as(self, name: str) -> Path | None:
-        import webview
-
-        picked = self._window.create_file_dialog(
-            webview.FileDialog.SAVE, save_filename=f"{safe_name(name)}.xlsx", file_types=("Excel file (*.xlsx)",)
-        )
-        if not picked:
-            return None
-        return Path(picked if isinstance(picked, str) else picked[0]).with_suffix(".xlsx")
 
 
 def main() -> None:

@@ -16,18 +16,10 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from app.main import UI, Api, data_folder, safe_name
+from app.main import UI, Api, data_folder
 
 PORT = 8321
-METHODS = {
-    *("start", "recent", "open", "open_recent", "forget", "refresh", "trace", "export_lineage"),
-    *(
-        "compare_pick",
-        "compare",
-        "export_compare",
-        "image",
-    ),
-}
+METHODS = {"start", "recent", "open", "open_recent", "forget", "refresh", "trace", "image", "compare_pick", "compare"}
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 # The key comes in the address after #, which is never sent or logged; a reload finds it in this tab's storage
 BRIDGE = """"use strict";
@@ -45,27 +37,17 @@ DIALOG = """
 import sys, tkinter
 from tkinter import filedialog
 root = tkinter.Tk(); root.withdraw(); root.attributes("-topmost", True)
-mode, name, label, patterns = sys.argv[1:]
+label, patterns = sys.argv[1:]
 kinds = [(label, patterns.split())]
 sys.stdout.reconfigure(encoding="utf-8")
-if mode == "open":
-    print(filedialog.askopenfilename(parent=root, filetypes=kinds), end="")
-else:
-    print(filedialog.asksaveasfilename(parent=root, filetypes=kinds, initialfile=name, defaultextension=".xlsx"), end="")
+print(filedialog.askopenfilename(parent=root, filetypes=kinds), end="")
 """
 
 
 class WebApi(Api):
     def _pick(self, label, extensions):
-        return self._dialog("open", "", label, " ".join("*" + e for e in extensions))
-
-    def _save_as(self, name):
-        path = self._dialog("save", f"{safe_name(name)}.xlsx", "Excel file", "*.xlsx")
-        return path.with_suffix(".xlsx") if path else None
-
-    @staticmethod
-    def _dialog(*args: str) -> Path | None:
-        done = subprocess.run([sys.executable, "-c", DIALOG, *args], capture_output=True, encoding="utf-8", check=True)
+        command = [sys.executable, "-c", DIALOG, label, " ".join("*" + e for e in extensions)]
+        done = subprocess.run(command, capture_output=True, encoding="utf-8", check=True)
         return Path(done.stdout) if done.stdout else None
 
 
