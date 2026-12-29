@@ -5,6 +5,7 @@ evidence, findings and ranked hypotheses attached to a case, which is what
 actually gets saved (Section 25 Evidence Store, Section 52 Investigation
 History) so the same problem is never investigated from scratch twice.
 """
+
 from __future__ import annotations
 
 from app.models.data_reconciliation import DataReconciliation, RateVolumeResult
@@ -29,17 +30,22 @@ def _evidence(investigation: Investigation, **fields) -> EvidenceItem:
 
 
 def _finding(investigation: Investigation, summary: str, confidence: Confidence, evidence_ids: list[str]) -> Finding:
-    finding = Finding(finding_id=investigation.next_finding_id(), summary=summary, confidence=confidence,
-                      evidence_ids=evidence_ids)
+    finding = Finding(
+        finding_id=investigation.next_finding_id(), summary=summary, confidence=confidence, evidence_ids=evidence_ids
+    )
     investigation.findings.append(finding)
     return finding
 
 
 def _hypothesis(investigation: Investigation, h: Hypothesis, evidence_ids: list[str]) -> None:
-    investigation.hypotheses.append(h.model_copy(update={
-        "hypothesis_id": investigation.next_hypothesis_id(),
-        "supporting_evidence_ids": evidence_ids,
-    }))
+    investigation.hypotheses.append(
+        h.model_copy(
+            update={
+                "hypothesis_id": investigation.next_hypothesis_id(),
+                "supporting_evidence_ids": evidence_ids,
+            }
+        )
+    )
 
 
 def attach_reconciliation(
@@ -53,15 +59,17 @@ def attach_reconciliation(
 
     ids = []
     for label, snap in (("A", snapshot_a), ("B", snapshot_b)):
-        ids.append(_evidence(
-            investigation,
-            kind="snapshot_value",
-            description=f"Snapshot {label}: {snap.visual_title} = {snap.primary_value()} "
-                        f"(context: {snap.context_fingerprint() or 'none'})",
-            source_ref=snap.snapshot_id,
-            confidence=snap.confidence,
-            payload=snap.model_dump(),
-        ).evidence_id)
+        ids.append(
+            _evidence(
+                investigation,
+                kind="snapshot_value",
+                description=f"Snapshot {label}: {snap.visual_title} = {snap.primary_value()} "
+                f"(context: {snap.context_fingerprint() or 'none'})",
+                source_ref=snap.snapshot_id,
+                confidence=snap.confidence,
+                payload=snap.model_dump(),
+            ).evidence_id
+        )
 
     v = reconciliation.variance
     pct = f"{v.difference_pct:.2f}%" if v.difference_pct is not None else "n/a"
@@ -70,7 +78,11 @@ def attach_reconciliation(
         kind="filter_context",
         description=(
             f"Context {'matches' if reconciliation.context_matches else 'differs'}: "
-            + ("; ".join(reconciliation.context_diff) if reconciliation.context_diff else "no filter differences detected")
+            + (
+                "; ".join(reconciliation.context_diff)
+                if reconciliation.context_diff
+                else "no filter differences detected"
+            )
         ),
         source_ref=reconciliation.reconciliation_id,
         confidence=reconciliation.confidence,
@@ -78,7 +90,9 @@ def attach_reconciliation(
     ids.append(context.evidence_id)
 
     if reconciliation.context_matches:
-        explanation = "Filter context is identical between snapshots, so the variance is not explained by a filter change."
+        explanation = (
+            "Filter context is identical between snapshots, so the variance is not explained by a filter change."
+        )
     else:
         explanation = "Filter context differs between snapshots — see context evidence."
     _finding(
@@ -89,20 +103,24 @@ def attach_reconciliation(
     )
 
     if not reconciliation.context_matches and reconciliation.confidence in _STRONG:
-        _hypothesis(investigation, Hypothesis(
-            hypothesis_id="",
-            title="Different filter context between the two values",
-            description="The two values were captured under different filters, so part or all of the variance is "
-                        "the filter change itself (e.g. a different period) rather than a data or logic problem.",
-            category="filter_context",
-            score=0.5,
-            supported=None,
-            confidence=Confidence.INFERRED,
-            facts=list(reconciliation.context_diff),
-            suggested_action="If the comparison is meant to be like-for-like, align the filters; otherwise break the "
-                             "change down by driver (rate/volume, dimension members).",
-            affected_amount=v.difference,
-        ), [context.evidence_id])
+        _hypothesis(
+            investigation,
+            Hypothesis(
+                hypothesis_id="",
+                title="Different filter context between the two values",
+                description="The two values were captured under different filters, so part or all of the variance is "
+                "the filter change itself (e.g. a different period) rather than a data or logic problem.",
+                category="filter_context",
+                score=0.5,
+                supported=None,
+                confidence=Confidence.INFERRED,
+                facts=list(reconciliation.context_diff),
+                suggested_action="If the comparison is meant to be like-for-like, align the filters; otherwise break the "
+                "change down by driver (rate/volume, dimension members).",
+                affected_amount=v.difference,
+            ),
+            [context.evidence_id],
+        )
     investigation.recompute_confidence()
 
 
@@ -115,24 +133,36 @@ def attach_rate_volume(investigation: Investigation, result: RateVolumeResult, l
         payload=result.model_dump(),
     )
     effects = sorted(
-        [("Rate / price", result.rate_effect), ("Volume", result.volume_effect),
-         ("Rate × volume interaction", result.interaction), ("New / discontinued items", result.new_or_lost)],
-        key=lambda e: abs(e[1]), reverse=True,
+        [
+            ("Rate / price", result.rate_effect),
+            ("Volume", result.volume_effect),
+            ("Rate × volume interaction", result.interaction),
+            ("New / discontinued items", result.new_or_lost),
+        ],
+        key=lambda e: abs(e[1]),
+        reverse=True,
     )
     top_lines = [l for l in result.lines if abs(l.total_change) > 0.005][:5]
-    _hypothesis(investigation, Hypothesis(
-        hypothesis_id="",
-        title=f"{label} change decomposed into rate and volume effects",
-        description=result.explanation,
-        category="rate_volume",
-        score=0.9,
-        supported=True,
-        confidence=Confidence.VERIFIED,
-        facts=[f"{name}: {amount:+,.2f}" for name, amount in effects if abs(amount) > 0.005]
-        + [f"{l.key}: {l.total_change:+,.2f} (rate {l.rate_effect:+,.2f}, volume {l.volume_effect:+,.2f})" for l in top_lines],
-        suggested_action="Confirm the largest rate and volume movements with the business owners of those items.",
-        affected_amount=result.total_change,
-    ), [ev.evidence_id])
+    _hypothesis(
+        investigation,
+        Hypothesis(
+            hypothesis_id="",
+            title=f"{label} change decomposed into rate and volume effects",
+            description=result.explanation,
+            category="rate_volume",
+            score=0.9,
+            supported=True,
+            confidence=Confidence.VERIFIED,
+            facts=[f"{name}: {amount:+,.2f}" for name, amount in effects if abs(amount) > 0.005]
+            + [
+                f"{l.key}: {l.total_change:+,.2f} (rate {l.rate_effect:+,.2f}, volume {l.volume_effect:+,.2f})"
+                for l in top_lines
+            ],
+            suggested_action="Confirm the largest rate and volume movements with the business owners of those items.",
+            affected_amount=result.total_change,
+        ),
+        [ev.evidence_id],
+    )
     _finding(investigation, result.explanation, Confidence.VERIFIED, [ev.evidence_id])
     investigation.recompute_confidence()
 
@@ -144,9 +174,11 @@ def attach_data_reconciliation(investigation: Investigation, rec: DataReconcilia
     summary_ev = _evidence(
         investigation,
         kind="data_reconciliation",
-        description=(f"{rec.left_name} vs {rec.right_name}: {s.matched}/{s.total_keys} keys match "
-                     f"({s.match_rate_pct}%), {s.mismatched} differ, {s.only_left} only in {rec.left_name}, "
-                     f"{s.only_right} only in {rec.right_name}."),
+        description=(
+            f"{rec.left_name} vs {rec.right_name}: {s.matched}/{s.total_keys} keys match "
+            f"({s.match_rate_pct}%), {s.mismatched} differ, {s.only_left} only in {rec.left_name}, "
+            f"{s.only_right} only in {rec.right_name}."
+        ),
         source_ref=rec.reconciliation_id,
         confidence=rec.confidence,
         payload={"summary": s.model_dump(), "warnings": rec.warnings},
@@ -158,9 +190,11 @@ def attach_data_reconciliation(investigation: Investigation, rec: DataReconcilia
         ev = _evidence(
             investigation,
             kind="variance_bridge",
-            description=(f"{vs.label}: {vs.total_left:,.2f} vs {vs.total_right:,.2f} (difference {vs.difference:+,.2f}, {pct}). "
-                         f"Bridge: missing from {rec.right_name} {b.missing_from_right:+,.2f}, missing from {rec.left_name} "
-                         f"{b.missing_from_left:+,.2f}, value differences {b.value_differences:+,.2f}."),
+            description=(
+                f"{vs.label}: {vs.total_left:,.2f} vs {vs.total_right:,.2f} (difference {vs.difference:+,.2f}, {pct}). "
+                f"Bridge: missing from {rec.right_name} {b.missing_from_right:+,.2f}, missing from {rec.left_name} "
+                f"{b.missing_from_left:+,.2f}, value differences {b.value_differences:+,.2f}."
+            ),
             source_ref=rec.reconciliation_id,
             confidence=rec.confidence,
             payload=vs.model_dump(),
@@ -187,7 +221,8 @@ def attach_lineage(investigation: Investigation, lineage: LineagePath) -> None:
     )
     _finding(
         investigation,
-        f"Lineage coverage {lineage.coverage_pct}%" + (f"; known gaps: {', '.join(lineage.gaps)}" if lineage.gaps else ""),
+        f"Lineage coverage {lineage.coverage_pct}%"
+        + (f"; known gaps: {', '.join(lineage.gaps)}" if lineage.gaps else ""),
         lineage.overall_confidence,
         [ev.evidence_id],
     )
@@ -204,7 +239,9 @@ def attach_impact(investigation: Investigation, impact: ImpactResult) -> None:
         confidence=impact.confidence,
         payload=impact.model_dump(),
     )
-    _finding(investigation, f"Impact risk: {impact.risk.value}. {impact.explanation}", impact.confidence, [ev.evidence_id])
+    _finding(
+        investigation, f"Impact risk: {impact.risk.value}. {impact.explanation}", impact.confidence, [ev.evidence_id]
+    )
     investigation.recompute_confidence()
 
 
@@ -213,7 +250,9 @@ def finalize(investigation: Investigation) -> Investigation:
     by strong evidence — a computed variance on its own is a finding, not
     an explanation."""
     investigation.hypotheses.sort(key=lambda h: h.score, reverse=True)
-    proven = [h for h in investigation.hypotheses if h.supported and h.confidence in _STRONG and h.category != "agreement"]
+    proven = [
+        h for h in investigation.hypotheses if h.supported and h.confidence in _STRONG and h.category != "agreement"
+    ]
     agreed = any(h.category == "agreement" for h in investigation.hypotheses)
     if investigation.confidence in _WEAK and not proven:
         investigation.status = InvestigationStatus.INCONCLUSIVE

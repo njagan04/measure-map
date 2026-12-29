@@ -1,4 +1,5 @@
 """Error types shared across layers (store, services, connectors)."""
+
 from __future__ import annotations
 
 

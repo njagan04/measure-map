@@ -3,9 +3,8 @@ Semantic model metadata, lineage and impact over the synced graph.
 Node ids can contain brackets, spaces and slashes (Stock[Buying Price],
 SRC::sql://...), so they are passed as query parameters, not path parts.
 """
-from __future__ import annotations
 
-from typing import Optional
+from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -50,13 +49,21 @@ def _graph(store: Store, connection_id: str):
     store.connection_records[connection_id]  # 404 if unknown
     graph = store.graph_for(connection_id)
     if not graph.all_nodes():
-        raise HTTPException(409, f"Connection {connection_id} has not been synced yet — POST /connections/{connection_id}/sync first.")
+        raise HTTPException(
+            409, f"Connection {connection_id} has not been synced yet — POST /connections/{connection_id}/sync first."
+        )
     return graph
 
 
 @router.get("/connections/{connection_id}/nodes", response_model=list[Node])
-def search_nodes(connection_id: str, search: str = "", type: Optional[NodeType] = None, limit: int = 100,
-                 include_auto_date: bool = False, store: Store = Depends(get_store)) -> list[Node]:
+def search_nodes(
+    connection_id: str,
+    search: str = "",
+    type: NodeType | None = None,
+    limit: int = 100,
+    include_auto_date: bool = False,
+    store: Store = Depends(get_store),
+) -> list[Node]:
     graph = _graph(store, connection_id)
     nodes = graph.search(search, limit=100_000) if search else graph.all_nodes()
     if type:
@@ -76,25 +83,46 @@ def get_graph(connection_id: str, store: Store = Depends(get_store)) -> dict:
 
 
 @router.get("/connections/{connection_id}/lineage", response_model=LineagePath)
-def lineage(connection_id: str, node_id: str, include_relationships: bool = False, store: Store = Depends(get_store)) -> LineagePath:
+def lineage(
+    connection_id: str, node_id: str, include_relationships: bool = False, store: Store = Depends(get_store)
+) -> LineagePath:
     return trace_upstream(_graph(store, connection_id), node_id, include_relationships=include_relationships)
 
 
 @router.get("/connections/{connection_id}/lineage-graph")
-def lineage_graph(connection_id: str, node_id: str, up: int = Query(2, ge=0, le=12), down: int = Query(2, ge=0, le=12),
-                  hide_auto_date: bool = True, store: Store = Depends(get_store)) -> dict:
+def lineage_graph(
+    connection_id: str,
+    node_id: str,
+    up: int = Query(2, ge=0, le=12),
+    down: int = Query(2, ge=0, le=12),
+    hide_auto_date: bool = True,
+    store: Store = Depends(get_store),
+) -> dict:
     """Interactive lineage: the object plus `up` steps upstream and `down`
     steps downstream, with per-node neighbour counts for expanding further."""
     return neighborhood(_graph(store, connection_id), node_id, up, down, hide_auto_date)
 
 
 @router.get("/connections/{connection_id}/lineage-graph/expand")
-def lineage_graph_expand(connection_id: str, node_id: str, direction: str = Query("up", pattern="^(up|down)$"),
-                         steps: int = Query(1, ge=1, le=12), level: int = 0, hide_auto_date: bool = True,
-                         store: Store = Depends(get_store)) -> dict:
+def lineage_graph_expand(
+    connection_id: str,
+    node_id: str,
+    direction: str = Query("up", pattern="^(up|down)$"),
+    steps: int = Query(1, ge=1, le=12),
+    level: int = 0,
+    hide_auto_date: bool = True,
+    store: Store = Depends(get_store),
+) -> dict:
     """One node's next `steps` upstream or downstream, placed relative to its current level."""
-    return neighborhood(_graph(store, connection_id), node_id, steps if direction == "up" else 0,
-                        steps if direction == "down" else 0, hide_auto_date, base_level=level, directions=(direction,))
+    return neighborhood(
+        _graph(store, connection_id),
+        node_id,
+        steps if direction == "up" else 0,
+        steps if direction == "down" else 0,
+        hide_auto_date,
+        base_level=level,
+        directions=(direction,),
+    )
 
 
 @router.get("/connections/{connection_id}/impact", response_model=ImpactResult)

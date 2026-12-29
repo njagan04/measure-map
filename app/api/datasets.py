@@ -2,9 +2,10 @@
 Datasets: the tabular inputs to a reconciliation — an Excel tab, a BI
 visual's data, a custom query result, or rows posted directly.
 """
+
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
@@ -22,7 +23,7 @@ class CreateDatasetRequest(DatasetSpec):
 
 class InlineDatasetRequest(BaseModel):
     name: str
-    columns: Optional[list[str]] = None
+    columns: list[str] | None = None
     rows: list[dict[str, Any]]
 
 

@@ -3,6 +3,7 @@ Turning whatever a source produced (a parsed sheet, a connector's
 QueryResult, rows posted to the API) into a Dataset, plus the declarative
 transforms that reshape it before comparison.
 """
+
 from __future__ import annotations
 
 from typing import Any
@@ -58,7 +59,7 @@ def clean_column_name(name: str) -> str:
     """Execute Queries returns 'Table[Column]' / '[Measure]'; show 'Column' / 'Measure'."""
     name = str(name)
     if name.endswith("]") and "[" in name:
-        return name[name.rindex("[") + 1:-1]
+        return name[name.rindex("[") + 1 : -1]
     return name
 
 

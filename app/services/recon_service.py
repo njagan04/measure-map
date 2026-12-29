@@ -2,13 +2,14 @@
 Orchestration between the store, connectors and engines. API routes stay
 thin: they validate input and call these functions.
 """
+
 from __future__ import annotations
 
 import re
 import shutil
 import uuid
 from pathlib import Path
-from typing import BinaryIO, Optional, Union
+from typing import BinaryIO
 
 from app.engine import investigation as inv_engine
 from app.engine.data_reconciliation import reconcile_datasets
@@ -28,7 +29,7 @@ from app.store.database import FileRecord, Store
 
 MAX_UPLOAD_BYTES = 200 * 1024 * 1024
 MAX_MODEL_BYTES = 2 * 1024 * 1024 * 1024
-Content = Union[bytes, BinaryIO]
+Content = bytes | BinaryIO
 
 
 # ------------------------------------------------------------------- files
@@ -59,7 +60,7 @@ def _write_upload(store: Store, name: str, content: Content, limit: int) -> tupl
     return stored_as, size
 
 
-def save_upload(store: Store, filename: str, content: Content, content_type: Optional[str] = None) -> FileRecord:
+def save_upload(store: Store, filename: str, content: Content, content_type: str | None = None) -> FileRecord:
     name = Path(filename or "upload").name
     ext = Path(name).suffix.lower()
     if ext == ".xls":
@@ -73,8 +74,14 @@ def save_upload(store: Store, filename: str, content: Content, content_type: Opt
     except Exception as e:  # noqa: BLE001 — unreadable file: don't keep it
         path.unlink(missing_ok=True)
         raise FileReadError(f"Could not read '{name}': {e}") from e
-    record = FileRecord(file_id=stored_as.split("_", 1)[0], name=name, stored_as=stored_as, size=size,
-                        content_type=content_type, sheets=sheets)
+    record = FileRecord(
+        file_id=stored_as.split("_", 1)[0],
+        name=name,
+        stored_as=stored_as,
+        size=size,
+        content_type=content_type,
+        sheets=sheets,
+    )
     store.files[record.file_id] = record
     return record
 
@@ -104,8 +111,14 @@ def link_model_file(store: Store, path: str) -> FileRecord:
     if not source.is_absolute() or not source.is_file():
         raise FileReadError(f"There is no file at {source}.")
     file_id = store.next_id("FILE")
-    record = FileRecord(file_id=file_id, name=source.name, stored_as=f"{file_id}_{uuid.uuid4().hex[:8]}_in_place",
-                        size=source.stat().st_size, kind="model", source_path=str(source))
+    record = FileRecord(
+        file_id=file_id,
+        name=source.name,
+        stored_as=f"{file_id}_{uuid.uuid4().hex[:8]}_in_place",
+        size=source.stat().st_size,
+        kind="model",
+        source_path=str(source),
+    )
     store.files[file_id] = record
     return record
 
@@ -114,11 +127,16 @@ def open_model_file(store: Store, record: FileRecord) -> tuple[str, list[str]]:
     """Create a connection for an uploaded Power BI file and build its lineage graph."""
     from app.connectors.registry import ConnectionRecord
 
-    conn = ConnectionRecord(id=store.next_id("CONN"), name=Path(record.name).stem, platform="pbix",
-                            file_ids=[record.file_id], workspace_id="file")
+    conn = ConnectionRecord(
+        id=store.next_id("CONN"),
+        name=Path(record.name).stem,
+        platform="pbix",
+        file_ids=[record.file_id],
+        workspace_id="file",
+    )
     try:
         store.add_connection(conn)
-        _, warnings = store.sync(conn.id, "file")   # also saves the snapshot of what was read
+        _, warnings = store.sync(conn.id, "file")  # also saves the snapshot of what was read
     except Exception:
         store.remove_connection(conn.id)
         raise
@@ -128,8 +146,11 @@ def open_model_file(store: Store, record: FileRecord) -> tuple[str, list[str]]:
 def file_users(store: Store, file_id: str) -> list[str]:
     """Connections and templates that read this file."""
     users = [f"connection '{c.name}' ({c.id})" for c in store.connection_records.values() if file_id in c.file_ids]
-    users += [f"template '{d.name}' ({d.definition_id})" for d in store.definitions.values()
-              if file_id in (d.left.file_id, d.right.file_id)]
+    users += [
+        f"template '{d.name}' ({d.definition_id})"
+        for d in store.definitions.values()
+        if file_id in (d.left.file_id, d.right.file_id)
+    ]
     return users
 
 
@@ -154,8 +175,11 @@ def delete_connection(store: Store, connection_id: str) -> None:
     if record.platform != "files":
         datasets = {d.dataset_id for d in store.datasets.values() if d.source.connection_id == connection_id}
         # copies of those (a dataset re-used as-is) carry the same rows
-        while more := {d.dataset_id for d in store.datasets.values()
-                       if d.source.kind == "dataset" and d.source.dataset_id in datasets and d.dataset_id not in datasets}:
+        while more := {
+            d.dataset_id
+            for d in store.datasets.values()
+            if d.source.kind == "dataset" and d.source.dataset_id in datasets and d.dataset_id not in datasets
+        }:
             datasets |= more
         snapshots = {s.snapshot_id for s in store.snapshots.values() if s.connection_id == connection_id}
         for r in store.data_reconciliations.values():
@@ -181,22 +205,38 @@ def delete_connection(store: Store, connection_id: str) -> None:
 
 
 # ---------------------------------------------------------------- datasets
-def materialize(store: Store, spec: DatasetSpec, name: Optional[str] = None, persist: bool = True) -> Dataset:
+def materialize(store: Store, spec: DatasetSpec, name: str | None = None, persist: bool = True) -> Dataset:
     """Run a DatasetSpec: read the file tab / pull the visual's data / run
     the query, apply transforms, and (optionally) save the result."""
     dataset_id = store.next_id("DS")
     if spec.kind == "dataset":
         base = store.datasets[spec.dataset_id or ""]
-        ds = build_dataset(dataset_id, name or spec.name or base.name, spec, base.column_names(), base.rows,
-                           platform=base.platform, header_row=base.header_row, warnings=list(base.warnings))
+        ds = build_dataset(
+            dataset_id,
+            name or spec.name or base.name,
+            spec,
+            base.column_names(),
+            base.rows,
+            platform=base.platform,
+            header_row=base.header_row,
+            warnings=list(base.warnings),
+        )
     elif spec.kind == "file":
         file_name, path = store.resolve_file(spec.file_id or "")
         table = read_table(path, spec.sheet, spec.header_row)
         spec = spec.model_copy(update={"sheet": table.sheet, "header_row": table.header_row})
         label = name or spec.name or f"{file_name} › {table.sheet}"
         ext = Path(file_name).suffix.lower().lstrip(".")
-        ds = build_dataset(dataset_id, label, spec, table.columns, table.rows,
-                           platform="excel" if ext.startswith("xl") else ext, header_row=table.header_row, warnings=table.warnings)
+        ds = build_dataset(
+            dataset_id,
+            label,
+            spec,
+            table.columns,
+            table.rows,
+            platform="excel" if ext.startswith("xl") else ext,
+            header_row=table.header_row,
+            warnings=table.warnings,
+        )
     elif spec.kind == "bi_visual":
         connector = store.connector(spec.connection_id or "")
         result = connector.get_visual_data(spec.report_id or "", spec.page_id or "", spec.visual_id or "", spec.filters)
@@ -205,22 +245,30 @@ def materialize(store: Store, spec: DatasetSpec, name: Optional[str] = None, per
         filters = ", ".join(
             f"{_short_field(f.field)} {'=' if (f.operator or 'in') == 'in' else '≠' if f.operator == 'not_in' else f.operator} "
             f"{'/'.join('(Blank)' if v is None else str(v) for v in f.values)}"
-            for f in spec.filters if f.values)
+            for f in spec.filters
+            if f.values
+        )
         label = name or spec.name or (f"{title} ({filters})" if filters else title)
-        ds = build_dataset(dataset_id, label, spec, columns, rows, platform=connector.platform_name, warnings=result.warnings)
+        ds = build_dataset(
+            dataset_id, label, spec, columns, rows, platform=connector.platform_name, warnings=result.warnings
+        )
     elif spec.kind == "model_table":
         connector = store.connector(spec.connection_id or "")
         if not hasattr(connector, "get_table_data") or not spec.table:
             raise ValueError("model_table datasets need a Power BI file connection and a table name")
         columns, rows = rows_from_query_result(connector.get_table_data(spec.table))
-        ds = build_dataset(dataset_id, name or spec.name or f"{spec.table} (model table)", spec, columns, rows, platform="powerbi")
+        ds = build_dataset(
+            dataset_id, name or spec.name or f"{spec.table} (model table)", spec, columns, rows, platform="powerbi"
+        )
     elif spec.kind == "bi_query":
         connector = store.connector(spec.connection_id or "")
         if not spec.query:
             raise ValueError("query is required for a bi_query dataset")
         result = connector.execute_query(spec.model_id or "", spec.query)
         columns, rows = rows_from_query_result(result)
-        ds = build_dataset(dataset_id, name or spec.name or "Custom query", spec, columns, rows, platform=connector.platform_name)
+        ds = build_dataset(
+            dataset_id, name or spec.name or "Custom query", spec, columns, rows, platform=connector.platform_name
+        )
     else:
         raise ValueError(f"Datasets of kind '{spec.kind}' are created with POST /datasets/inline")
     if persist:
@@ -229,7 +277,7 @@ def materialize(store: Store, spec: DatasetSpec, name: Optional[str] = None, per
 
 
 def _short_field(field: str) -> str:
-    return field[field.rindex("[") + 1:-1] if field.endswith("]") and "[" in field else field
+    return field[field.rindex("[") + 1 : -1] if field.endswith("]") and "[" in field else field
 
 
 def _visual_title(connector, spec: DatasetSpec) -> str:
@@ -258,11 +306,11 @@ def run(
     store: Store,
     left_id: str,
     right_id: str,
-    config: Optional[ReconciliationConfig] = None,
-    name: Optional[str] = None,
-    definition_id: Optional[str] = None,
+    config: ReconciliationConfig | None = None,
+    name: str | None = None,
+    definition_id: str | None = None,
     create_investigation: bool = False,
-    question: Optional[str] = None,
+    question: str | None = None,
 ) -> DataReconciliation:
     left, right = _dataset(store, left_id), _dataset(store, right_id)
     if config is None or not config.value_columns:
@@ -282,8 +330,9 @@ def run(
     return rec
 
 
-def investigate(store: Store, rec: DataReconciliation, question: Optional[str] = None,
-                connection_id: Optional[str] = None) -> Investigation:
+def investigate(
+    store: Store, rec: DataReconciliation, question: str | None = None, connection_id: str | None = None
+) -> Investigation:
     inv_id = store.next_id("INV")
     inv = inv_engine.create_investigation(inv_id, question or f"Why don't {rec.left_name} and {rec.right_name} agree?")
     inv.connection_id = connection_id or _connection_of(store, rec)
@@ -293,7 +342,7 @@ def investigate(store: Store, rec: DataReconciliation, question: Optional[str] =
     return inv
 
 
-def _connection_of(store: Store, rec: DataReconciliation) -> Optional[str]:
+def _connection_of(store: Store, rec: DataReconciliation) -> str | None:
     for ds_id in (rec.left_dataset_id, rec.right_dataset_id):
         ds = store.datasets.get(ds_id)
         if ds and ds.source.connection_id:
@@ -304,8 +353,8 @@ def _connection_of(store: Store, rec: DataReconciliation) -> Optional[str]:
 def run_definition(
     store: Store,
     definition_id: str,
-    left_file_id: Optional[str] = None,
-    right_file_id: Optional[str] = None,
+    left_file_id: str | None = None,
+    right_file_id: str | None = None,
 ) -> DataReconciliation:
     """Re-run a saved reconciliation: re-extract both sides fresh (new
     visual data, or a newly uploaded version of the Excel file) and
@@ -323,9 +372,15 @@ def run_definition(
         right_spec = right_spec.model_copy(update={"file_id": right_file_id})
     left = materialize(store, left_spec)
     right = materialize(store, right_spec)
-    rec = run(store, left.dataset_id, right.dataset_id, definition.config,
-              name=f"{definition.name} — {utcnow().strftime('%Y-%m-%d %H:%M')}",
-              definition_id=definition_id, create_investigation=definition.create_investigation)
+    rec = run(
+        store,
+        left.dataset_id,
+        right.dataset_id,
+        definition.config,
+        name=f"{definition.name} — {utcnow().strftime('%Y-%m-%d %H:%M')}",
+        definition_id=definition_id,
+        create_investigation=definition.create_investigation,
+    )
 
     def record_run(d: ReconciliationDefinition) -> None:
         d.run_ids.append(rec.reconciliation_id)
@@ -340,15 +395,18 @@ def run_definition(
     return rec
 
 
-def definition_from_run(store: Store, rec: DataReconciliation, name: str, description: str = "",
-                        create_investigation: bool = False) -> ReconciliationDefinition:
+def definition_from_run(
+    store: Store, rec: DataReconciliation, name: str, description: str = "", create_investigation: bool = False
+) -> ReconciliationDefinition:
     left, right = _dataset(store, rec.left_dataset_id), _dataset(store, rec.right_dataset_id)
     definition = ReconciliationDefinition(
         definition_id=store.next_id("TPL"),
         name=name,
         description=description,
         left=left.source if left.source.kind != "inline" else DatasetSpec(kind="dataset", dataset_id=left.dataset_id),
-        right=right.source if right.source.kind != "inline" else DatasetSpec(kind="dataset", dataset_id=right.dataset_id),
+        right=right.source
+        if right.source.kind != "inline"
+        else DatasetSpec(kind="dataset", dataset_id=right.dataset_id),
         config=rec.config,
         create_investigation=create_investigation,
         run_ids=[rec.reconciliation_id],

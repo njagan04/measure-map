@@ -1,7 +1,6 @@
 """Uploading Excel/CSV files and previewing their tabs before use."""
-from __future__ import annotations
 
-from typing import Optional
+from __future__ import annotations
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 
@@ -19,7 +18,9 @@ def upload_files(files: list[UploadFile] = File(...), store: Store = Depends(get
     saved: list[FileRecord] = []
     try:
         for upload in files:
-            saved.append(recon_service.save_upload(store, upload.filename or "upload", upload.file, upload.content_type))
+            saved.append(
+                recon_service.save_upload(store, upload.filename or "upload", upload.file, upload.content_type)
+            )
     except Exception:
         for record in saved:  # all or nothing: don't leave half an upload behind
             recon_service.delete_file(store, record.file_id, force=True)
@@ -49,8 +50,13 @@ def delete_file(file_id: str, store: Store = Depends(get_store)) -> dict:
 
 
 @router.get("/files/{file_id}/preview")
-def preview_file(file_id: str, sheet: Optional[str] = None, header_row: Optional[int] = Query(None, ge=0),
-                 limit: int = Query(50, ge=1, le=1000), store: Store = Depends(get_store)) -> dict:
+def preview_file(
+    file_id: str,
+    sheet: str | None = None,
+    header_row: int | None = Query(None, ge=0),
+    limit: int = Query(50, ge=1, le=1000),
+    store: Store = Depends(get_store),
+) -> dict:
     """The raw top of the tab (so the user can see titles/headers) plus the
     parsed table using the detected — or chosen — header row."""
     record = store.files[file_id]

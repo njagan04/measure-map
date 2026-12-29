@@ -3,6 +3,7 @@ These tests are written directly against Section 66 (MVP Success Criteria)
 and Section 67 (MVP Acceptance Test Example) of the product spec — the
 spec's own definition of done, not a definition I invented separately.
 """
+
 from __future__ import annotations
 
 import os
@@ -111,7 +112,10 @@ def test_full_investigation_flow_through_the_http_api(client, mock_connection):
     snap_a = client.post(
         "/snapshots",
         json={
-            "connection_id": conn["id"], "report_id": "R001", "page_id": "P001", "visual_id": "V001",
+            "connection_id": conn["id"],
+            "report_id": "R001",
+            "page_id": "P001",
+            "visual_id": "V001",
             "filters": [
                 {"field": "Calendar[Year]", "operator": "equals", "values": ["2025"]},
                 {"field": "Calendar[Month]", "operator": "equals", "values": ["March"]},
@@ -121,7 +125,10 @@ def test_full_investigation_flow_through_the_http_api(client, mock_connection):
     snap_b = client.post(
         "/snapshots",
         json={
-            "connection_id": conn["id"], "report_id": "R001", "page_id": "P001", "visual_id": "V001",
+            "connection_id": conn["id"],
+            "report_id": "R001",
+            "page_id": "P001",
+            "visual_id": "V001",
             "filters": [
                 {"field": "Calendar[Year]", "operator": "equals", "values": ["2026"]},
                 {"field": "Calendar[Month]", "operator": "equals", "values": ["March"]},

@@ -19,6 +19,7 @@ headache on purpose:
 
 Run:  python scripts/make_sample_files.py
 """
+
 from __future__ import annotations
 
 import csv
@@ -43,11 +44,11 @@ def stock_ledger(path: Path) -> None:
         c.font = Font(bold=True)
     rows = [
         (" hydraulic pump", "Aberdeen", 2026, "Mar", 78000, 982800),
-        ("Subsea Cable", "Aberdeen", 2026, "Mar", 21000, "£924,000"),      # number stored as text
-        ("Valve Assembly", "Aberdeen", 2026, "Mar", 50000, 410000),         # split across two warehouses
+        ("Subsea Cable", "Aberdeen", 2026, "Mar", 21000, "£924,000"),  # number stored as text
+        ("Valve Assembly", "Aberdeen", 2026, "Mar", 50000, 410000),  # split across two warehouses
         ("Valve Assembly", "Great Yarmouth", 2026, "Mar", 50000, 410000),
-        ("ROV Thruster", "Aberdeen", 2026, "Mar", 4100, 621950),            # adjusted after the BI refresh
-        ("Winch Motor", "Great Yarmouth", 2026, "Mar", 300, 15000),         # not in the Power BI model
+        ("ROV Thruster", "Aberdeen", 2026, "Mar", 4100, 621950),  # adjusted after the BI refresh
+        ("Winch Motor", "Great Yarmouth", 2026, "Mar", 300, 15000),  # not in the Power BI model
         # Sensor Kit (294,128 in Power BI) is missing — its batch hadn't loaded into the ledger yet
     ]
     for r in rows:
@@ -79,10 +80,18 @@ def powerbi_export(path: Path) -> None:
 
 
 SALES = {
-    ("North", "2026-01"): 412_500.0, ("North", "2026-02"): 398_200.0, ("North", "2026-03"): 455_900.0,
-    ("South", "2026-01"): 610_000.0, ("South", "2026-02"): 587_400.0, ("South", "2026-03"): 640_100.0,
-    ("East", "2026-01"): 222_300.0, ("East", "2026-02"): 231_800.0, ("East", "2026-03"): 245_600.0,
-    ("West", "2026-01"): 305_700.0, ("West", "2026-02"): 318_900.0, ("West", "2026-03"): 299_400.0,
+    ("North", "2026-01"): 412_500.0,
+    ("North", "2026-02"): 398_200.0,
+    ("North", "2026-03"): 455_900.0,
+    ("South", "2026-01"): 610_000.0,
+    ("South", "2026-02"): 587_400.0,
+    ("South", "2026-03"): 640_100.0,
+    ("East", "2026-01"): 222_300.0,
+    ("East", "2026-02"): 231_800.0,
+    ("East", "2026-03"): 245_600.0,
+    ("West", "2026-01"): 305_700.0,
+    ("West", "2026-02"): 318_900.0,
+    ("West", "2026-03"): 299_400.0,
 }
 
 

@@ -5,6 +5,7 @@ Run both:  npm run dev   (in web/)
 Web app:   http://localhost:3000/
 API docs:  http://localhost:8000/docs
 """
+
 from __future__ import annotations
 
 import logging
@@ -13,7 +14,18 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app.api import connections, datasets, exports, files, investigations, model_files, recon, reconciliations, semantic, snapshots
+from app.api import (
+    connections,
+    datasets,
+    exports,
+    files,
+    investigations,
+    model_files,
+    recon,
+    reconciliations,
+    semantic,
+    snapshots,
+)
 from app.connectors.base import CapabilityError, ConnectorError
 from app.errors import NotFoundError
 from app.local import require_local
@@ -32,6 +44,7 @@ app = FastAPI(
         "Reconcile its numbers against Excel and explain the differences."
     ),
 )
+
 
 class _ErrorsAsJson:
     """Unexpected errors become a JSON 500 *inside* the CORS layer, so the
@@ -59,7 +72,9 @@ class _ErrorsAsJson:
             log.exception("Unhandled error on %s %s", scope.get("method"), scope.get("path"))
             if started:
                 raise
-            await JSONResponse(status_code=500, content={"detail": f"Server error: {type(exc).__name__}: {exc}"})(scope, receive, send)
+            await JSONResponse(status_code=500, content={"detail": f"Server error: {type(exc).__name__}: {exc}"})(
+                scope, receive, send
+            )
 
 
 # order matters: added first = inner, so errors are caught before CORS adds its headers
@@ -81,7 +96,9 @@ async def _not_found(request: Request, exc: KeyError) -> JSONResponse:
         return JSONResponse(status_code=404, content={"detail": message})
     # a bare KeyError is a bug, not a missing object: log it and say so
     log.error("Unhandled KeyError on %s %s", request.method, request.url.path, exc_info=exc)
-    return JSONResponse(status_code=500, content={"detail": f"Internal error (missing key {message!r}) — see the server log."})
+    return JSONResponse(
+        status_code=500, content={"detail": f"Internal error (missing key {message!r}) — see the server log."}
+    )
 
 
 @app.exception_handler(FileNotFoundError)
@@ -122,8 +139,20 @@ async def _bad_input(_: Request, exc: ValueError) -> JSONResponse:
 
 
 # this computer only: the API reads files by path, so nothing else may call it
-for module in (model_files, connections, semantic, files, datasets, recon, snapshots, reconciliations, investigations, exports):
+for module in (
+    model_files,
+    connections,
+    semantic,
+    files,
+    datasets,
+    recon,
+    snapshots,
+    reconciliations,
+    investigations,
+    exports,
+):
     app.include_router(module.router, dependencies=[Depends(require_local)])
+
 
 @app.get("/health", tags=["meta"])
 def health() -> dict:
@@ -147,9 +176,14 @@ def stats(store: Store = Depends(get_store)) -> dict:
         "investigations": len(invs),
         "open_investigations": sum(1 for i in invs if i.status.value in open_statuses),
         "recent_runs": [
-            {"reconciliation_id": r.reconciliation_id, "name": r.name, "status": r.status,
-             "match_rate_pct": r.summary.match_rate_pct, "created_at": r.created_at,
-             "difference": r.value_summaries[0].difference if r.value_summaries else None}
+            {
+                "reconciliation_id": r.reconciliation_id,
+                "name": r.name,
+                "status": r.status,
+                "match_rate_pct": r.summary.match_rate_pct,
+                "created_at": r.created_at,
+                "difference": r.value_summaries[0].difference if r.value_summaries else None,
+            }
             for r in runs[:8]
         ],
     }

@@ -36,20 +36,29 @@ def _write_investigation_workbook(store: Store, investigation_id: str) -> Path:
         export_reconciliation(inv, reconciliation, snap_a, snap_b, str(output_path))
     elif inv.data_reconciliation_ids:
         # the newest linked run that still exists
-        rec = next((r for r in (store.data_reconciliations.get(i) for i in reversed(inv.data_reconciliation_ids)) if r), None)
+        rec = next(
+            (r for r in (store.data_reconciliations.get(i) for i in reversed(inv.data_reconciliation_ids)) if r), None
+        )
         if rec is None:
-            raise HTTPException(409, "Every reconciliation linked to this investigation has been deleted — nothing to export.")
+            raise HTTPException(
+                409, "Every reconciliation linked to this investigation has been deleted — nothing to export."
+            )
         export_data_reconciliation(rec, str(output_path), inv)
     else:
-        raise HTTPException(400, "investigation has no reconciliation attached — nothing to export as a reconciliation workbook")
+        raise HTTPException(
+            400, "investigation has no reconciliation attached — nothing to export as a reconciliation workbook"
+        )
     return output_path
 
 
 @router.post("/exports/excel", response_model=ExportExcelResponse)
 def export_excel(req: ExportExcelRequest, store: Store = Depends(get_store)) -> ExportExcelResponse:
     path = _write_investigation_workbook(store, req.investigation_id)
-    return ExportExcelResponse(investigation_id=req.investigation_id, path=str(path),
-                               download_url=f"/exports/investigations/{req.investigation_id}.xlsx")
+    return ExportExcelResponse(
+        investigation_id=req.investigation_id,
+        path=str(path),
+        download_url=f"/exports/investigations/{req.investigation_id}.xlsx",
+    )
 
 
 @router.get("/exports/investigations/{investigation_id}.xlsx")

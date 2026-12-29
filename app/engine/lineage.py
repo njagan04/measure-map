@@ -9,6 +9,7 @@ source). Containment (visual -> page, measure -> home table) is not
 lineage. Relationships are included only on request, since they propagate
 filters rather than supply values.
 """
+
 from __future__ import annotations
 
 from app.engine.graph_store import GraphStore
@@ -16,7 +17,9 @@ from app.models.graph import CONFIDENCE_RANK, DATA_FLOW_EDGES, Confidence, EdgeT
 from app.models.lineage import LineagePath, LineageStep
 
 
-def trace_upstream(store: GraphStore, root_id: str, max_depth: int = 10, include_relationships: bool = False) -> LineagePath:
+def trace_upstream(
+    store: GraphStore, root_id: str, max_depth: int = 10, include_relationships: bool = False
+) -> LineagePath:
     root = store.get_node(root_id)
     if root is None:
         return LineagePath(
@@ -58,8 +61,10 @@ def trace_upstream(store: GraphStore, root_id: str, max_depth: int = 10, include
         gaps.append(f"Upstream of source '{source}' (ETL, views, stored procedures) is not traced")
     if cut_at:
         names = [(store.get_node(n).name if store.get_node(n) else n) for n in cut_at]
-        gaps.append(f"Stopped at depth {max_depth}: lineage continues beyond {', '.join(names[:5])}"
-                    + (f" and {len(names) - 5} more" if len(names) > 5 else ""))
+        gaps.append(
+            f"Stopped at depth {max_depth}: lineage continues beyond {', '.join(names[:5])}"
+            + (f" and {len(names) - 5} more" if len(names) > 5 else "")
+        )
 
     if not steps and root.type in (NodeType.VISUAL, NodeType.MEASURE):
         gaps.append(f"No dependencies recorded for {root.name} — the connector may not expose them")
@@ -75,8 +80,15 @@ def trace_upstream(store: GraphStore, root_id: str, max_depth: int = 10, include
     if not steps:
         level = weakest(level, Confidence.UNKNOWN)
 
-    return LineagePath(root_id=root_id, steps=steps, coverage_pct=coverage, gaps=gaps, overall_confidence=level,
-                       untraced_sources=sorted(untraced_sources), truncated=bool(cut_at))
+    return LineagePath(
+        root_id=root_id,
+        steps=steps,
+        coverage_pct=coverage,
+        gaps=gaps,
+        overall_confidence=level,
+        untraced_sources=sorted(untraced_sources),
+        truncated=bool(cut_at),
+    )
 
 
 __all__ = ["trace_upstream", "CONFIDENCE_RANK"]
