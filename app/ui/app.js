@@ -278,7 +278,7 @@ function levels(nodes, edges, side) {
   return found;
 }
 function laneEl(title, cards, tag) {
-  return h("div", { class: "lane" }, h("h3", {}, title), cards.map((c) =>
+  return h("div", { class: "lane" }, title && h("h3", {}, title), cards.map((c) =>
     h("div", { class: `card ${c.id === "?" ? "gone" : ""}` },
       h("button", { class: "head", "data-node": c.id, "data-alone": c.id, disabled: c.id === "?" || c.plain, title: c.name }, icon("TABLE"), h("span", {}, c.name)),
       c.source && h("div", { class: "source", title: info.get(c.id)?.source }, c.source),
@@ -314,8 +314,9 @@ function wires(board, edges) {
     return { ids: up.union(down), has: (e) => (up.has(e.from) && up.has(e.to)) || (down.has(e.from) && down.has(e.to)) };
   }
   function paint() {
-    const base = board.getBoundingClientRect();
-    const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left - base.left + board.scrollLeft, r: r.right - base.left + board.scrollLeft, y: r.top + Math.min(r.height / 2, 90) - base.top + board.scrollTop }; };
+    const base = board.getBoundingClientRect(), wide = board.scrollWidth > board.clientWidth;
+    board.classList.toggle("wide", wide); // the columns then slide under the right side, and lines end at its edge
+    const box = (el) => { const r = el.getBoundingClientRect(); return { l: (wide && el.matches(".stage") ? el.parentElement.getBoundingClientRect() : r).left - base.left + board.scrollLeft, r: r.right - base.left + board.scrollLeft, y: r.top + Math.min(r.height / 2, 90) - base.top + board.scrollTop }; };
     const out = new Map();
     for (const e of edges) {
       if (kept && !kept.has(e)) continue;
@@ -324,13 +325,14 @@ function wires(board, edges) {
       if (!a.getClientRects().length || !b.getClientRects().length) continue; // hidden
       if (a === b || a.closest(".card") === b || b.closest(".card") === a || (a.classList.contains("head") && a.closest(".card") === b.closest(".card"))) continue;
       const p = box(a), q = box(b), same = Math.abs(p.l - q.l) < 60;
-      const [x1, x2] = same ? [p.r, q.r] : [p.r, q.l], bend = same ? 24 : Math.max(20, (x2 - x1) / 2);
-      const d = `M${x1} ${p.y}C${x1 + bend} ${p.y} ${same ? x2 + bend : x2 - bend} ${q.y} ${x2} ${q.y}`;
+      // straight on until the gap before its target, so a line never seems to come out of a box in between
+      const x1 = p.r, x2 = same ? q.r : q.l, turn = same ? x1 : Math.max(x1, x2 - 44), bend = same ? 24 : Math.max(20, (x2 - turn) * 0.6);
+      const d = `M${x1} ${p.y}H${turn}C${turn + bend} ${p.y} ${same ? x2 + bend : x2 - bend} ${q.y} ${x2} ${q.y}`;
       const old = out.get(d);
       out.set(d, { hot, filter: e.filter && (old?.filter ?? true), edges: [...(old?.edges || []), e] });
     }
-    svg.replaceChildren(...[...out].sort((a, b) => !!a[1].hot - !!b[1].hot).flatMap(([d, x]) => [
-      h("path", { d, class: `link ${x.filter ? "filter" : ""} ${x.hot ? "near" : near ? "far" : ""}` }),
+    svg.replaceChildren(h("marker", { id: "arrow", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 8, markerHeight: 8, markerUnits: "userSpaceOnUse", orient: "auto" }, h("path", { d: "M0 0L8 4L0 8z", fill: "context-stroke", stroke: "none" })), ...[...out].sort((a, b) => !!a[1].hot - !!b[1].hot).flatMap(([d, x]) => [
+      h("path", { d, "marker-end": "url(#arrow)", class: `link ${x.filter ? "filter" : ""} ${x.hot ? "near" : near ? "far" : ""}` }),
       h("path", { d, class: "hit", onclick: (e) => { e.stopPropagation(); follow(x.edges, e); } })]));
   }
   /** A click on a line: light up the fields it joins, and say what the link is. */
@@ -387,7 +389,8 @@ function wires(board, edges) {
     board.before(h("div", { class: "only-bar", role: "status" }, h("span", {}, "Showing only ", h("b", {}, name)),
       h("button", { class: "tool", onclick: () => only(null) }, "Show everything"),
       x && h("button", { class: "tool", onclick: () => go(x.id) }, "Everywhere it is used →")));
-    board.scrollTop = board.scrollLeft = 0;
+    board.scrollTop = 0;
+    board.scrollLeft = board.querySelector(".stage") ? board.scrollWidth : 0;
     paint();
   }
   function mark(id) {
@@ -405,8 +408,12 @@ function renderVisual() {
   const v = info.get(focus.id);
   const direct = new Map(focus.edges.filter((e) => e.to === v.id).map((e) => [e.from, e]));
   const shown = new Set(v.shows);
-  const level = levels(focus.nodes, focus.edges, "from");
-  const lanes = cardsOf(focus.nodes, (n) => level.get(n.id) ?? 0); // 0: tables and columns
+  // the board shows what the visual is calculated from; a field that only filters it is listed under the visual
+  const flow = focus.edges.filter((e) => !e.filter), into = Map.groupBy(flow, (e) => e.to), used = new Set([v.id]);
+  for (const id of used) for (const e of into.get(id) || []) used.add(e.from);
+  const nodes = focus.nodes.filter((n) => used.has(n.id)), filters = focus.nodes.filter((n) => !used.has(n.id) && direct.has(n.id));
+  const level = levels(nodes, flow, "from");
+  const lanes = cardsOf(nodes, (n) => level.get(n.id) ?? 0); // 0: tables and columns
   // a column that the visual adds up itself has no measure: show the sum it makes, between the column and the visual
   const own = new Map();
   for (const p of v.parts) {
@@ -415,7 +422,7 @@ function renderVisual() {
   }
   if (own.size) lanes.set(1, [{ id: "?own", name: "Worked out in this visual", plain: true, rows: [...own.values()] }, ...(lanes.get(1) || [])]);
   const summed = new Map([...own.values()].map((o) => [o.opens, o.id]));
-  const edges = focus.edges.flatMap((e) => (e.to === v.id && !e.filter && summed.has(e.from) ? [{ ...e, to: summed.get(e.from) }, { ...e, from: summed.get(e.from) }] : [e]));
+  const edges = flow.filter((e) => used.has(e.to)).flatMap((e) => (e.to === v.id && summed.has(e.from) ? [{ ...e, to: summed.get(e.from) }, { ...e, from: summed.get(e.from) }] : [e]));
   const tag = (n) => (n.opens ? null : !direct.has(n.id) ? (level.get(n.id) === 1 ? "indirect" : null) : shown.has(n.id) ? null : direct.get(n.id).filter ? `${v.filter_from[n.id] || "visual"} filter` : "title or format");
   const gone = [...direct.keys()].filter((id) => !info.has(id)).length, [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], room = Math.max(300, Math.min(540, $("view").clientWidth - 76 - lanes.size * 220));
   const scale = Math.min(room / w, 420 / height, 1.7);
@@ -424,9 +431,11 @@ function renderVisual() {
   const board = h("div", { class: "board" },
     [...lanes.keys()].sort((a, b) => (b || 99) - (a || 99)).map((l) => laneEl(l > 1 ? "Measures behind them" : l ? "Measures" : "Tables and columns", lanes.get(l), tag)),
     h("div", { class: "right" }, stage,
-      gone > 0 && h("p", { class: "facts bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`)));
+      gone > 0 && h("p", { class: "facts bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`),
+      filters.length > 0 && laneEl("", [{ id: "?filters", name: "Filters on this visual", plain: true, rows: filters.sort(by("name")) }], tag)));
   $("view").replaceChildren(h("div", { class: "sheet" }, header(v.title, `Visual on ${v.page.name}`, "Built from  →"), board));
   wires(board, edges);
+  board.scrollLeft = board.scrollWidth; // too many columns: start at the measures next to the visual
   // only what the visual shows itself; a measure behind it is one click away
   queries = [...own.values(), ...v.shows.filter((id) => info.get(id)?.type === "MEASURE").map((id) => info.get(id))];
   if (!queries.length) queries = v.shows.filter((id) => info.has(id)).map((id) => info.get(id)); // a slicer, for example
@@ -447,7 +456,7 @@ function code(text) {
 const language = (x) => (x.type === "TABLE" && x.kind !== "calculated" && x.kind !== "parameter" ? "Power Query" : "DAX");
 function renderField() {
   const x = info.get(focus.id);
-  const direct = new Set(focus.edges.filter((e) => e.from === x.id).map((e) => e.to));
+  const direct = new Map(focus.edges.filter((e) => e.from === x.id).map((e) => [e.to, e]));
   const above = focus.nodes.filter((n) => n.side === "up"), upLevel = levels(above, focus.edges, "from");
   const up = cardsOf(above, (n) => upLevel.get(n.id) ?? 0);
   const own = x.type === "TABLE" ? new Set(x.columns.map((c) => c.id)) : new Set();
@@ -463,7 +472,7 @@ function renderField() {
     return h("div", { class: `thumb ${sure ? "" : "maybe"}` },
       h("button", { class: "thumb-name", title: `Open ${p.name}`, onclick: () => { turn++; page = p; focus = null; past = []; render(); } }, h("b", {}, p.name), h("span", { class: "soft" }, plural(visuals.length, "visual"))),
       paper(p, 238 / p.size[0], (v) => h("i", { class: `spot ${lit.has(v.id) ? "lit" : ""}` })),
-      visuals.map((v) => h("button", { class: "field result", "data-node": sure ? v.id : null, title: v.title, onclick: (e) => go(v.id, e.currentTarget) }, icon("VISUAL"), h("span", {}, v.title), sure && !direct.has(v.id) && x.type !== "TABLE" ? h("small", {}, "indirect") : v.hidden && h("small", {}, "hidden"))));
+      visuals.map((v) => h("button", { class: "field result", "data-node": sure ? v.id : null, title: v.title, onclick: (e) => go(v.id, e.currentTarget) }, icon("VISUAL"), h("span", {}, v.title), sure && !direct.has(v.id) && x.type !== "TABLE" ? h("small", {}, "indirect") : direct.get(v.id)?.filter ? h("small", {}, "filter") : v.hidden && h("small", {}, "hidden"))));
   };
   const risk = focus.impact.risk;
   const board = h("div", { class: "board" },

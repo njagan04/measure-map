@@ -3,7 +3,7 @@
 // What the file doesn't hold (the numbers, and most axis values) is a grey bar, never an invented value.
 // Names come from files that aren't trusted, so text is only ever set as text: never build HTML from it.
 
-const SVG = ["svg", "path", "rect", "circle", "text"];
+const SVG = ["svg", "path", "rect", "circle", "text", "marker"];
 function h(tag, props, ...kids) {
   const el = SVG.includes(tag) ? document.createElementNS("http://www.w3.org/2000/svg", tag) : document.createElement(tag);
   for (const [k, v] of Object.entries(props || {})) {

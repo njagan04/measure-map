@@ -106,9 +106,9 @@ input, select { width: 100%; padding: 6px 8px; border: 1px solid #c8c6c4; border
 .hint { margin-left: auto; flex: none; }
 .tool { border: 1px solid #c8c6c4; border-radius: 3px; padding: 5px 11px; background: #fff; flex: none; }
 .tool:hover:enabled { background: var(--back); }
-.board { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; gap: 25px; padding: 8px 18px 24px; align-items: flex-start; }
+.board { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; gap: 50px; padding: 8px 18px 24px; align-items: flex-start; }
 .lines { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; } /* no size: lines never make the board scroll */
-.lane { flex: 1 1 180px; min-width: 150px; max-width: 280px; display: flex; flex-direction: column; gap: 12px; }
+.lane { flex: 1 1 180px; min-width: 130px; max-width: 280px; display: flex; flex-direction: column; gap: 12px; }
 .lane h3 { margin: 4px 0 0; }
 .card { position: relative; background: #fff; border: 1px solid #d2d0ce; border-radius: 4px; box-shadow: 0 1px 3px #0000000d; overflow: hidden; }
 .head { display: flex; gap: 7px; align-items: baseline; width: 100%; padding: 7px 9px; font-weight: 600; background: #f3f2f1; }
@@ -134,8 +134,12 @@ input, select { width: 100%; padding: 6px 8px; border: 1px solid #c8c6c4; border
 .pop button { font-weight: 600; }
 .pop button:hover { color: #0f6cbd; text-decoration: underline; }
 
-.right { min-width: 0; position: sticky; top: 8px; right: 0; flex: 1 0 300px; max-width: 560px; margin-left: auto; display: flex; flex-direction: column; gap: 14px; align-self: flex-start; }
-.stage { position: relative; margin: 0 auto; border-radius: 5px; box-shadow: 0 0 0 2px #118dff, 0 10px 28px #0002; background: #fff; overflow: hidden; }
+/* the visual stays in the middle of the right side while the left side scrolls */
+.right { min-width: 0; position: sticky; top: 8px; right: 0; height: 100%; flex: 1 0 300px; max-width: 560px; margin-left: auto; display: flex; flex-direction: column; justify-content: center; gap: 14px; }
+.right .lane { flex: 0 1 auto; min-height: 0; max-width: none; overflow: auto; }
+.right .card { flex: none; }
+.wide .right { background: #faf9f8; box-shadow: 0 0 0 24px #faf9f8; clip-path: inset(-24px -24px -24px -3px); }
+.stage { flex: none; position: relative; margin: 0 auto; border-radius: 5px; box-shadow: 0 0 0 2px #118dff, 0 10px 28px #0002; background: #fff; overflow: hidden; }
 .stage .visual { transform-origin: 0 0; border-color: transparent; }
 .facts { background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; }
 .fact-head { display: flex; gap: 7px; align-items: baseline; margin-bottom: 6px; overflow-wrap: anywhere; }
