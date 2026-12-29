@@ -308,3 +308,10 @@ def test_a_zip_that_points_elsewhere_is_refused_by_name(tmp_path, looked_at, mem
     with pytest.raises(ValueError, match="Unsafe path"):
         load_model_file(path)
     assert not [p for p in looked_at if "server" in p]
+
+
+@pytest.mark.parametrize("before", ["\t", "\n", '"\t', '"\t"', '\t"\n"', "\u00a0", '"\u00a0"', "\x00"])
+def test_nothing_in_front_of_a_network_path_gets_it_opened(client, looked_at, before):
+    for path in (before + "//server/share/a.pbix", before + r"\\server\share\a.pbix"):
+        assert client.post("/model-files/open", json={"path": path}).status_code == 400
+    assert not [p for p in looked_at if "server" in p]
