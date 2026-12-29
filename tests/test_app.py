@@ -172,3 +172,35 @@ def test_the_browser_version_only_answers_its_own_page(tmp_path, bim):
         server.shutdown()
         server.server_close()
     assert all(hasattr(Api, m) for m in METHODS)
+
+
+def test_the_pdf_power_bi_makes_is_picked_up_and_kept(tmp_path, project, monkeypatch):
+    from PIL import Image
+
+    temp = tmp_path / "temp" / "Power BI Desktop" / "print-job"
+    temp.mkdir(parents=True)
+    monkeypatch.setattr("app.engine.pictures.tempfile.gettempdir", lambda: str(tmp_path / "temp"))
+    monkeypatch.setattr("app.engine.pictures.os.path.expanduser", lambda _: str(tmp_path))
+    opened = []
+    monkeypatch.setattr("app.main.os.startfile", opened.append, raising=False)
+    api = Api(tmp_path / "data")
+    pages = api._load(project)["pages"]
+    sheet = Image.new("RGB", (1280, 720), "green")
+
+    def export(name, count):
+        sheet.save(temp / name, save_all=True, append_images=[sheet] * (count - 1))
+
+    export("before.pdf", len(pages))
+    os.utime(temp / "before.pdf", (1, 1))
+    assert api.pictures_find() is None  # nobody asked
+    api.pictures_open()
+    assert opened == [project] and api.pictures_find() is None  # an old PDF is not used
+    export("other report.pdf", len(pages) + 1)
+    (temp / "half.pdf").write_bytes(b"%PDF-1.7")
+    assert api.pictures_find() is None
+    export("Stock.pdf", len(pages))
+    assert api.pictures_find()["pages"] == [p["id"] for p in pages]
+    shutil.rmtree(temp)  # Power BI tidies up; the pages stay, until the file is taken off the list
+    assert api._load(project)["pictures"] and api.page_picture(pages[0]["id"]).startswith("data:image/jpeg")
+    api.forget(api.recent()[0]["id"])
+    assert not list((tmp_path / "data").glob("*.pdf"))

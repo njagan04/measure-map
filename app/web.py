@@ -21,7 +21,16 @@ from app.main import UI, Api, data_folder, safe_name
 PORT = 8321
 METHODS = {
     *("start", "recent", "open", "open_recent", "forget", "refresh", "trace", "export_lineage"),
-    *("compare_pick", "compare", "export_compare", "pictures_pick", "page_picture", "image"),
+    *(
+        "compare_pick",
+        "compare",
+        "export_compare",
+        "pictures_pick",
+        "pictures_open",
+        "pictures_find",
+        "page_picture",
+        "image",
+    ),
 }
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 # The key comes in the address after #, which is never sent or logged; a reload finds it in this tab's storage

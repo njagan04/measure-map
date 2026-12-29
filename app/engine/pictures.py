@@ -5,7 +5,10 @@ The PDF stays where it is and is read a page at a time.
 
 from __future__ import annotations
 
+import glob
 import io
+import os
+import tempfile
 import threading
 from pathlib import Path
 
@@ -14,6 +17,24 @@ from app.connectors.model_file import LoadedPage
 
 LONGEST = 2400  # pixels on the longest side: sharp when one visual is shown larger, and never a huge picture
 _lock = threading.Lock()  # pdfium does one thing at a time
+
+
+def exported_since(moment: float, report: Path) -> list[Path]:
+    """PDFs made after a moment where Power BI Desktop and people leave them, newest first.
+
+    Power BI Desktop writes its export in its own temporary folder and opens it from there.
+    """
+    own = Path(tempfile.gettempdir()) / "Power BI Desktop"
+    found = [p for depth in ("*.pdf", "*/*.pdf", "*/*/*.pdf") for p in own.glob(depth)]
+    for folder in (report.parent, Path(os.path.expanduser("~")) / "Downloads"):
+        found += folder.glob(f"{glob.escape(report.stem)}*.pdf")
+    made = {}
+    for p in found:
+        try:
+            made[p] = p.stat().st_mtime
+        except OSError:  # gone again
+            continue
+    return sorted((p for p, at in made.items() if at >= moment), key=made.get, reverse=True)
 
 
 def match_pages(pdf: Path, pages: list[LoadedPage]) -> list[str]:

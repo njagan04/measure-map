@@ -53,7 +53,8 @@ class Library:
         entries = self._entries()
         if entries.pop(file_id, None) is not None:
             _write(self._index, json.dumps(entries).encode())
-            (self.folder / f"{file_id}.json").unlink(missing_ok=True)
+            for kind in ("json", "pdf"):
+                (self.folder / f"{file_id}.{kind}").unlink(missing_ok=True)
 
     @staticmethod
     def _id(path: Path) -> str:
@@ -63,6 +64,13 @@ class Library:
         """The PDF with the report's pages: the one that was picked, or one with the same name next to it."""
         picked = self._entries().get(self._id(path), {}).get("pdf")
         return next((p for p in (picked and Path(picked), path.with_suffix(".pdf")) if p and p.is_file()), None)
+
+    def keep_pdf(self, path: Path, pdf: Path) -> Path:
+        """Power BI's own copy is temporary, so keep one. It goes when the file is taken off the list."""
+        kept = self.folder / f"{self._id(path)}.pdf"
+        _write(kept, pdf.read_bytes())
+        self.set_pdf(path, kept)
+        return kept
 
     def set_pdf(self, path: Path, pdf: Path) -> None:
         entries = self._entries()
