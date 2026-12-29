@@ -30,6 +30,7 @@ from app.connectors.base import (
     Relationship,
     make_relationship,
 )
+from app.connectors.look import look_of
 
 _NAME = r"'(?:[^']|'')+'|[^\s=]+(?:\s+[^\s=]+)*?"
 _OBJECT = re.compile(
@@ -292,6 +293,8 @@ class VisualDef:
     also_uses: list[FieldRef] = field(default_factory=list)  # titles, colour rules, field parameters, sorting...
     box: list[float] = field(default_factory=list)  # x, y, width, height on the page
     text: str = ""  # what a text box says
+    look: dict = field(default_factory=dict)  # colours, image, title shown or not (see look.py)
+    z: int = 0  # its place from back to front
 
 
 def page_boxes(items: dict[str, tuple[dict, str | None]]) -> dict[str, list[float]]:
@@ -411,6 +414,7 @@ def parse_visual_json(visual_id: str, raw: dict) -> VisualDef:
     definition = VisualDef(
         id=visual_id, title=title, visual_type=visual.get("visualType", "unknown"), text=text_of(visual)
     )
+    definition.look = look_of(visual.get("objects"), visual.get("visualContainerObjects"))
     for _role, bucket in visual.get("query", {}).get("queryState", {}).items():
         for projection in bucket.get("projections", []):
             ref = _field_ref(projection.get("field", {}))

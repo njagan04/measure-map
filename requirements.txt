@@ -1,4 +1,6 @@
 pydantic>=2.6
 openpyxl>=3.1
 pbixray>=0.15.6,<0.16   # row counts and relationships read its internal metadata
+pypdfium2>=5              # reads the PDF Power BI exports, for the real pages
+pillow>=11                # turns those pages into pictures
 pywebview>=6.2          # the window (Windows' own WebView2)

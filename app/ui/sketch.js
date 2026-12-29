@@ -8,14 +8,14 @@ function h(tag, props, ...kids) {
   for (const [k, v] of Object.entries(props || {})) {
     if (v == null || v === false) continue;
     if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "css") for (const [name, value] of Object.entries(v)) el.style.setProperty(name, value);
+    else if (k === "css") Object.entries(v).forEach(([name, value]) => value != null && el.style.setProperty(name, value));
     else el.setAttribute(k, v === true ? "" : v);
   }
   el.append(...kids.flat(3).filter((x) => x != null && x !== false));
   return el;
 }
 
-const HUES = ["#118dff", "#12239e", "#e66c37", "#6b007b", "#e044a7", "#744ec2"];
+let HUES = ["#118dff", "#12239e", "#e66c37", "#6b007b", "#e044a7", "#744ec2"];
 const UPS = [38, 52, 45, 66, 58, 74, 69, 88, 79, 95];
 const chart = (...kids) => h("svg", { class: "chart", viewBox: "0 0 200 100", preserveAspectRatio: "none" }, h("path", { d: "M0 25H200M0 50H200M0 75H200", stroke: "#edebe9", "stroke-width": 1, "vector-effect": "non-scaling-stroke" }), kids);
 const columns = (stack) => UPS.map((v, i) => [
@@ -30,12 +30,16 @@ const slice = (a, b, hue, hole) => {
 const round = (hole) => h("svg", { class: "chart", viewBox: "0 0 100 100" }, slice(0, 0.42, 0, hole), slice(0.42, 0.7, 1, hole), slice(0.7, 0.88, 2, hole), slice(0.88, 0.999, 3, hole));
 
 /** The body of a visual. `fields` is [{id, name, measure}], in the order Power BI shows them. */
-function sketch(type, fields, pick) {
+function sketch(type, fields, pick, look = {}) {
   const t = type.toLowerCase();
   const series = fields.filter((f) => f.measure);
   const name = (f, cls) => (pick ? h("button", { class: cls, title: f.name, onclick: (e) => { e.stopPropagation(); pick(f.id); } }, f.name) : h("span", { class: cls, title: f.name }, f.name));
-  if (t.includes("slicer")) return h("div", { class: "s-slicer" }, pick && fields.map((f) => name(f, "s-name")), h("div", { class: "s-drop" }, "All", h("span", {}, "⌄")));
-  if (t.includes("card") || t === "kpi") return h("div", { class: "s-card" }, (fields.length ? fields.slice(0, 4) : [{ name: "" }]).map((f) => h("div", {}, h("b", {}, "###"), name(f, "s-name"))));
+  if (t.includes("slicer")) return h("div", { class: `s-slicer ${look.mode === "Between" ? "wide" : ""}` },
+    (pick || look.header !== false) && fields.map((f) => name(f, "s-name")),
+    look.mode === "Between" ? h("div", { class: "s-between" }, h("i"), h("i"), h("hr")) :
+    look.mode === "Basic" ? h("div", { class: "s-list" }, [60, 45, 70, 50, 65, 40].map((w) => h("div", {}, h("i"), h("i", { css: { width: `${w}%` } })))) :
+    h("div", { class: "s-drop" }, "All"));
+  if (t.includes("card") || t === "kpi") return h("div", { class: "s-card" }, (fields.length ? fields.slice(0, 4) : [{ name: "" }]).map((f) => h("div", {}, h("b", { css: { height: `${(look.size || 27) * 1.1}px`, background: look.colour } }), name(f, "s-name"))));
   if (t.includes("table") || t.includes("matrix")) {
     const rows = Array.from({ length: 24 }, (_, r) => h("tr", {}, fields.map((_, c) => h("td", {}, h("i", { css: { width: `${35 + ((r * 7 + c * 13) % 50)}%` } })))));
     return h("div", { class: "s-table" }, h("table", {}, h("tr", {}, fields.map((f) => h("th", {}, name(f, "")))), rows));
@@ -55,12 +59,20 @@ function sketch(type, fields, pick) {
   else if (t.includes("line")) body = chart(line(0, 0), series.length > 1 && line(1, 14), series.length > 2 && line(2, 24));
   else if (t.includes("column")) body = chart(columns(t.includes("stacked")));
   else body = h("div", { class: "s-other" }, type);
-  return h("div", { class: "s-chart" }, h("div", { class: "s-legend" }, fields.slice(0, 8).map((f) => [f.measure && h("i", { css: { background: HUES[series.indexOf(f) % 6] } }), name(f, "s-name")])), body);
+  return h("div", { class: "s-chart" }, (pick || series.length > 1) && h("div", { class: "s-legend" }, fields.slice(0, 8).map((f) => [f.measure && h("i", { css: { background: HUES[series.indexOf(f) % 6] } }), name(f, "s-name")])), body);
 }
 
-/** Shapes, text boxes and pictures around the visuals. */
-function decoration(d) {
-  const [x, y, w, height] = d.box;
-  const kind = d.type === "textbox" ? "d-text" : d.type === "image" ? "d-image" : d.type === "actionButton" ? "d-button" : "d-shape";
-  return h("div", { class: kind, css: { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${height}px` } }, d.text);
+const ICONS = { back: "←", leftArrow: "←", rightArrow: "→", information: "ⓘ", help: "?", reset: "↺", bookmark: "⚑", filter: "▽" };
+/** Shapes, text boxes, buttons and pictures around the visuals. `image` puts one of the report's images on an element. */
+function decoration(d, image) {
+  const [x, y, w, height] = d.box, k = d.look;
+  const el = h("div", { class: `deco ${d.type === "image" ? "d-image" : ""}`, css: {
+    left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${height}px`, "z-index": d.z,
+    background: k.fill || k.back_colour, color: k.colour, "font-size": k.size && `${(k.size * 4) / 3}px`,
+    border: k.line && `${Math.max(k.line_width ?? 1, 0.5)}px solid ${k.line}`,
+    "border-radius": /oval|ellipse/i.test(k.shape) ? "50%" : /pill/i.test(k.shape) ? "999px" : /round/i.test(k.shape) ? "10px" : null,
+    "justify-content": { left: "flex-start", right: "flex-end" }[k.align] || (d.type === "textbox" ? "flex-start" : "center"),
+  } }, h("span", {}, k.text ?? (d.text || ICONS[k.icon])));
+  if (k.image) image(el, k.image);
+  return el;
 }

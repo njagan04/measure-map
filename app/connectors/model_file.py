@@ -33,6 +33,7 @@ from app.connectors.base import (
     Table,
     make_relationship,
 )
+from app.connectors.look import DEFAULT_THEME, look_of, page_look, read_theme
 from app.connectors.pbip import (
     FieldRef,
     PbipProject,
@@ -78,7 +79,10 @@ class LoadedPage:
     decorations: list[VisualDef] = field(default_factory=list)  # shapes, text boxes, images, buttons
     size: list[float] = field(default_factory=lambda: [1280.0, 720.0])
 
+    look: dict = field(default_factory=dict)  # background colour and image
+
     def add(self, visual: VisualDef) -> None:
+        visual.z = len(self.visuals) + len(self.decorations)
         shows = visual.measures or visual.group_by or visual.also_uses
         (self.visuals if shows else self.decorations).append(visual)
 
@@ -102,6 +106,7 @@ class LoadedModel:
     row_counts: dict[str, int] = field(default_factory=dict)
     unresolved: dict[str, list[str]] = field(default_factory=dict)  # object -> DAX refs that don't resolve
     warnings: list[str] = field(default_factory=list)
+    theme: list[str] = field(default_factory=lambda: list(DEFAULT_THEME))
 
 
 @dataclass
@@ -269,6 +274,7 @@ def _pbir_report(z: zipfile.ZipFile, prefix: str = "Report/definition/") -> tupl
                 filters=filter_fields(meta.get("filterConfig", {}).get("filters", [])),
                 hidden=meta.get("visibility") == "HiddenInViewMode",
                 size=_page_size(meta),
+                look=page_look(meta),
             )
     raws: dict[str, dict[str, dict]] = {}
     for n in names:
@@ -315,6 +321,10 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
             hidden=section.get("visibility") == 1,
             size=_page_size(section),
         )
+        try:
+            page.look = page_look(json.loads(section.get("config") or "{}"))
+        except json.JSONDecodeError:
+            pass
         configs: dict[str, tuple[dict, dict]] = {}
         for i, vc in enumerate(section.get("visualContainers", [])):
             try:
@@ -341,6 +351,7 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
             visual.filters = filters_of(vc)
             visual.also_uses = other_fields(single, visual, aliases)
             visual.title = _legacy_title(single) or ""
+            visual.look = look_of(single.get("objects"), single.get("vcObjects"))
             page.add(visual)
         pages.append(page)
     return pages, filters_of(layout)
@@ -780,7 +791,14 @@ def _load_pbip(path: Path) -> LoadedModel:
             report_filters = _filters_in(_read_json(definition / "report.json"))
             for page_id, page_name in project.pages(report_dir):
                 meta = _read_json(definition / "pages" / page_id / "page.json")
-                page = LoadedPage(id=page_id, name=page_name, filters=_filters_in(meta), size=_page_size(meta))
+                page = LoadedPage(
+                    id=page_id,
+                    name=page_name,
+                    filters=_filters_in(meta),
+                    hidden=meta.get("visibility") == "HiddenInViewMode",
+                    size=_page_size(meta),
+                    look=page_look(meta),
+                )
                 for v in project.visuals(report_dir, page_id):
                     page.add(v)
                 pages.append(page)
@@ -809,4 +827,6 @@ def load_model_file(path: Path) -> LoadedModel:
     loader = _LOADERS.get(path.suffix.lower())
     if loader is None:
         raise ValueError(f"Can't read '{path.suffix}' files. Open a .pbix, .pbit, .bim or .pbip file.")
-    return loader(path)
+    model = loader(path)
+    model.theme = read_theme(path)
+    return model

@@ -13,6 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from app.connectors.look import read_image
 from app.connectors.model_file import MODEL_FILES, LoadedModel
 from app.engine.data_reconciliation import reconcile_datasets
 from app.engine.excel_export import export_data_reconciliation, export_rows
@@ -21,6 +22,7 @@ from app.engine.graph_store import GraphStore
 from app.engine.library import Library
 from app.engine.mapping import suggest_mapping
 from app.engine.model_insights import build_overview
+from app.engine.pictures import match_pages, render_page
 from app.engine.trace import trace
 from app.models.data_reconciliation import DataReconciliation, ReconciliationConfig
 from app.sources.files import SUPPORTED_EXTENSIONS, list_sheets, read_dataset
@@ -51,6 +53,7 @@ class Api:
         self._path: Path | None = None
         self._model: LoadedModel | None = None
         self._graph: GraphStore | None = None
+        self._pdf: tuple[Path, list[str]] | None = None  # the real pages, and which page each one is
         self._files: dict[str, Path] = {}
         self._result: DataReconciliation | None = None
 
@@ -110,8 +113,45 @@ class Api:
             model = self._library.load(path, reread)
             graph = build_graph(model)
             overview = build_overview(model, graph)
-            self._path, self._model, self._graph = path, model, graph
-        return overview
+            self._path, self._model, self._graph, self._pdf = path, model, graph, None
+            pdf = self._library.pdf(path)
+            if pdf:
+                try:
+                    self._pdf = pdf, match_pages(pdf, model.pages)
+                except ValueError as e:
+                    model.warnings.append(str(e))
+        return overview | {"pictures": self._pictures()}
+
+    # ----------------------------------------------------- how a page looks
+    def _pictures(self) -> dict | None:
+        if self._pdf is None:
+            return None
+        pdf, pages = self._pdf
+        made = pdf.stat().st_mtime
+        older = self._path.exists() and made < self._path.stat().st_mtime
+        return {"pages": pages, "name": pdf.name, "made": made * 1000, "older": older}
+
+    def pictures_pick(self) -> dict | None:
+        """Take the real pages from the PDF Power BI exported."""
+        if self._model is None:
+            raise ValueError("Open a Power BI file first.")
+        pdf = self._pick("PDF files", (".pdf",))
+        if pdf is None:
+            return None
+        self._pdf = pdf, match_pages(pdf, self._model.pages)
+        self._library.set_pdf(self._path, pdf)
+        return self._pictures()
+
+    def page_picture(self, page_id: str) -> str | None:
+        if self._pdf is None or page_id not in self._pdf[1]:
+            return None
+        pdf, pages = self._pdf
+        size = next(p.size for p in self._model.pages if p.id == page_id)
+        return render_page(pdf, pages.index(page_id), size)
+
+    def image(self, name: str) -> str | None:
+        """An image of the report itself: a background or a logo."""
+        return read_image(self._path, name) if self._path and self._path.exists() else None
 
     # ------------------------------------------------------------ compare
     def compare_pick(self, side: str) -> dict | None:

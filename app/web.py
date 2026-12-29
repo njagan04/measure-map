@@ -21,7 +21,7 @@ from app.main import UI, Api, data_folder, safe_name
 PORT = 8321
 METHODS = {
     *("start", "recent", "open", "open_recent", "forget", "refresh", "trace", "export_lineage"),
-    *("compare_pick", "compare", "export_compare"),
+    *("compare_pick", "compare", "export_compare", "pictures_pick", "page_picture", "image"),
 }
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
 # The key comes in the address after #, which is never sent or logged; a reload finds it in this tab's storage
@@ -85,7 +85,9 @@ def make_server(api: Api, key: str, port: int = PORT) -> ThreadingHTTPServer:
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+            self.send_header(
+                "Content-Security-Policy", "default-src 'self'; img-src 'self' data:; frame-ancestors 'none'"
+            )
             self.end_headers()
             self.wfile.write(body)
 
@@ -117,7 +119,12 @@ def make_server(api: Api, key: str, port: int = PORT) -> ThreadingHTTPServer:
             method = self.path.removeprefix("/api/")
             given = self.headers.get("X-Measure-Map", "")
             if not self._ours() or not hmac.compare_digest(given.encode(), key.encode()) or method not in METHODS:
-                return self._json(403, {"error": "Open Measure Map from the link it shows when it starts."})
+                return self._json(
+                    403,
+                    {
+                        "error": "This address has no key. Start Measure Map again with the file “Measure Map” in its folder."
+                    },
+                )
             try:
                 self._json(200, getattr(api, method)(*json.loads(args)))
             except Exception as e:  # shown to the person, as the window does
@@ -131,12 +138,13 @@ def make_server(api: Api, key: str, port: int = PORT) -> ThreadingHTTPServer:
 
 def main() -> None:
     key = secrets.token_urlsafe(32)
+    api = WebApi(data_folder(), Path(sys.argv[1]) if len(sys.argv) > 1 else None)
     try:
-        server = make_server(WebApi(data_folder(), Path(sys.argv[1]) if len(sys.argv) > 1 else None), key)
-    except OSError as e:
-        sys.exit(f"Could not start on port {PORT}. Is Measure Map already running? ({e})")
+        server = make_server(api, key)
+    except OSError:  # already running, or another program has it: any free port will do
+        server = make_server(api, key, port=0)
     url = f"http://127.0.0.1:{server.server_port}/#{key}"
-    print(f"Measure Map is running at {url} (Ctrl+C to stop)", flush=True)
+    print(f"Measure Map is running at {url} (close this window to stop it)", flush=True)
     webbrowser.open(url)
     try:
         server.serve_forever()

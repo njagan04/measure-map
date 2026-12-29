@@ -21,6 +21,8 @@ let turn = 0; // counts moves, so a slow answer never pulls the person back
 let past = []; // what was focused before, for Back
 let open = new Set(); // unfolded tables
 let info = new Map(); // id -> measure, column, table or visual, with its type
+let real = true; // show the pages from the PDF, when there is one
+const images = new Map(); // pictures already asked for
 const compare = { left: null, right: null, out: null, tolerance: 0 };
 
 // ------------------------------------------------------------ calls to Python
@@ -53,6 +55,9 @@ async function openWith(method, ...args) {
 function show(data) {
   turn++;
   model = data;
+  images.clear();
+  HUES = data.colours.map((c, i) => c || HUES[i]);
+  while (HUES.length < 6) HUES.push(HUES[0]);
   focus = null;
   past = [];
   open = new Set();
@@ -92,7 +97,7 @@ function render() {
 }
 
 async function renderWelcome() {
-  const files = (await window.pywebview.api.recent()) || [];
+  const files = (await call("", "recent")) || [];
   if (model || view === "compare") return;
   $("view").replaceChildren(
     h("div", { class: "welcome" },
@@ -151,7 +156,7 @@ function goBack() {
   const id = focus.id, start = document.querySelector(".stage")?.getBoundingClientRect();
   focus = null;
   render();
-  fly(start, [...document.querySelectorAll(".visual")].find((v) => v.dataset.id === id));
+  fly(start, [...document.querySelectorAll(".live")].find((v) => v.dataset.id === id));
 }
 /** Moves an element from where it was to where it is now, so the eye can follow it. */
 function fly(from, el) {
@@ -168,18 +173,38 @@ const header = (title, kind, hint, ...more) =>
     h("div", {}, h("h1", {}, title), h("span", { class: "soft" }, kind)), more, h("span", { class: "soft hint" }, hint));
 
 // ---------------------------------------------------------------- report page
+/** Puts a picture behind an element once it is there: a real page, or an image of the report. */
+function backdrop(el, method, name) {
+  if (!images.has(name)) images.set(name, window.pywebview.api[method](name).catch(() => null));
+  images.get(name).then((url) => url && (el.style.backgroundImage = `url("${url}")`));
+}
+const image = (el, name) => backdrop(el, "image", name);
+const isReal = (p) => real && model.pictures?.pages.includes(p.id);
 const shows = (v) => (v.shows || []).map((id) => ({ id, name: v.fields.find((f) => f.id === id)?.name ?? id, measure: info.get(id)?.type === "MEASURE" }));
 function visualBox(v, props, pick) {
-  return h("div", { ...props, class: `visual ${props.class || ""}`, "data-id": v.id },
-    h("div", { class: "v-title" }, v.title), sketch(v.kind || v.type, shows(v), pick));
+  const kind = v.kind || v.type, k = v.look;
+  const titled = k.title ?? !/card|slicer|table|matrix/i.test(kind); // as Power BI does when nothing is set
+  return h("div", { ...props, class: `visual ${/slicer/i.test(kind) ? "tight" : ""} ${props.class || ""}`, "data-id": v.id, css: { background: k.back === false ? "transparent" : k.back_colour, "border-color": k.border } },
+    titled && h("div", { class: "v-title", css: { color: k.title_colour } }, v.title), sketch(kind, shows(v), pick, k));
 }
-/** A page at its own size, scaled by CSS. `visual` makes each visual's element. */
-function paper(p, scale, visual) {
+/** The visual as it is on the real page: that part of the picture. Percentages place it at any size. */
+function cutout(v) {
+  const [x, y, w, height] = v.box, [pw, ph] = v.page.size;
+  const at = (from, own, whole) => `${whole > own ? (from / (whole - own)) * 100 : 0}%`;
+  const el = h("div", { class: "cutout", css: { "aspect-ratio": `${w} / ${height}`, "max-width": `${Math.min(w * 1.6, (400 * w) / height)}px`, "background-size": `${(pw / w) * 100}% ${(ph / height) * 100}%`, "background-position": `${at(x, w, pw)} ${at(y, height, ph)}` } });
+  backdrop(el, "page_picture", v.page.id);
+  return el;
+}
+/** A page at its own size, scaled by CSS. `visual` makes each visual's element, `full` adds how the page looks. */
+function paper(p, scale, visual, full) {
   const [w, height] = p.size;
-  const place = (el, box) => { [["left", 0], ["top", 1], ["width", 2], ["height", 3]].forEach(([k, i]) => (el.style[k] = `${box[i]}px`)); return el; };
+  const place = (el, { box, z }) => { el.style.zIndex = z; [["left", 0], ["top", 1], ["width", 2], ["height", 3]].forEach(([k, i]) => (el.style[k] = `${box[i]}px`)); return el; };
+  const inner = h("div", { class: "paper-in", css: { width: `${w}px`, height: `${height}px`, transform: `scale(${scale})`, background: full && p.look.back_colour } },
+    full && !isReal(p) && p.decorations.map((d) => decoration(d, image)), p.visuals.filter((v) => v.box.length).map((v) => place(visual(v), v)));
+  if (full && isReal(p)) backdrop(inner, "page_picture", p.id);
+  else if (full && p.look.image) image(inner, p.look.image);
   return h("div", { class: "paper", css: { width: `${w * scale}px`, height: `${height * scale}px` } },
-    h("div", { class: "paper-in", css: { width: `${w}px`, height: `${height}px`, transform: `scale(${scale})` } },
-      p.decorations.map(decoration), p.visuals.filter((v) => v.box.length).map((v) => place(visual(v), v.box))));
+    inner);
 }
 function renderPage() {
   const area = h("div", { class: "desk" });
@@ -189,9 +214,22 @@ function renderPage() {
   area.replaceChildren(
     paper(page, scale, (v) => {
       const start = (e) => go(v.id, e.currentTarget);
-      return visualBox(v, { class: "live", role: "button", tabindex: 0, title: `${v.title}\nClick to see what it uses`, "aria-label": `${v.title}, see what it uses`, onclick: start, onkeydown: (e) => { if (e.key === "Enter") start(e); } });
-    }),
-    h("p", { class: "soft" }, "Click a visual to see what it uses. Shapes only: your numbers are not read."));
+      const props = { class: "live", role: "button", tabindex: 0, title: `${v.title}\nClick to see what it uses`, "aria-label": `${v.title}, see what it uses`, onclick: start, onkeydown: (e) => { if (e.key === "Enter") start(e); } };
+      return isReal(page) ? h("div", { ...props, class: "live hot", "data-id": v.id }) : visualBox(v, props);
+    }, true),
+    h("p", { class: "soft" }, "Click a visual to see what it uses. ", source()));
+}
+
+/** Where the look of the page comes from, and how to change it. */
+function source() {
+  const p = model.pictures;
+  const pick = async () => { const got = await call("Reading the PDF…", "pictures_pick"); if (got) { images.clear(); model.pictures = got; real = true; render(); } };
+  const button = (text, onclick) => h("button", { class: "tool", onclick }, text);
+  if (!p) return ["For the real page, export the report as PDF in Power BI (File, Export). ", button("Use the PDF", pick)];
+  const made = new Date(p.made).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  return [
+    isReal(page) ? `Pictures from ${p.name}, ${made}${p.older ? ", older than the report" : ""}. ` : p.pages.includes(page.id) ? "" : "This page is not in the PDF, so it is drawn. ",
+    p.pages.includes(page.id) && [button(real ? "Show the drawing" : "Show the real page", () => { real = !real; render(); }), " "], button("Change PDF", pick)];
 }
 
 // --------------------------------------------------------------- lanes of cards
@@ -281,7 +319,7 @@ function renderVisual() {
   const board = h("div", { class: "board" },
     ["Tables and columns", "Measures"].filter((l) => lanes.has(l)).map((l) => laneEl(l, lanes.get(l), pick, tag)),
     h("div", { class: "right" },
-      h("div", { class: "stage", "data-node": v.id }, visualBox(v, { class: /card|slicer|kpi/i.test(v.kind) ? "small" : "" }, pick)),
+      h("div", { class: "stage", "data-node": v.id }, isReal(v.page) ? cutout(v) : visualBox(v, { class: /card|slicer|kpi/i.test(v.kind) ? "small" : "" }, pick)),
       facts));
   board.addEventListener("click", (e) => { if (!e.target.closest("button, .facts")) all(); });
   const overview = () => {
