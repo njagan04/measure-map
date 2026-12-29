@@ -1,0 +1,15 @@
+__pycache__/
+*.pyc
+.env
+.venv/
+.pytest_cache/
+node_modules/
+*.log
+.DS_Store
+Thumbs.db
+
+# what the app saves, and Power BI files: they hold real data, never commit them
+/data/
+*.sqlite3*
+*.pbix
+*.pbit
