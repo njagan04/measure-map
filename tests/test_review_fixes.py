@@ -1,15 +1,13 @@
-"""Regression tests: number parsing, file reading, reconciliation edge cases
-and Excel export safety."""
+"""Regression tests: number parsing, file reading, reconciliation edge cases."""
 
 from __future__ import annotations
 
 from pathlib import Path
 
 import pytest
-from openpyxl import Workbook, load_workbook
+from openpyxl import Workbook
 
 from app.engine.data_reconciliation import reconcile_datasets
-from app.engine.excel_export import export_data_reconciliation
 from app.engine.mapping import suggest_mapping
 from app.engine.values import normalize_key, parse_number
 from app.models.data_reconciliation import ColumnPair, ReconciliationConfig, ValueComparison
@@ -180,19 +178,6 @@ def test_value_like_names_are_values_and_unique_ids_are_keys():
     ids = _ds("L", ["Invoice", "Amount"], [[10001 + i, 5.5 * i] for i in range(30)])
     m = suggest_mapping(ids, ids)
     assert [k.left for k in m.key_columns] == ["Invoice"] and [v.left for v in m.value_columns] == ["Amount"]
-
-
-def test_export_survives_control_characters_and_never_writes_formulas(tmp_path):
-    rec = reconcile_datasets(
-        _ds("L", ["K", "V"], [["bad\x07key", 1], ["=1+1", 2]]),
-        _ds("R", ["K", "V"], [["bad\x07key", 2], ["=1+1", 2]]),
-        _cfg(),
-    )
-    path = tmp_path / "x.xlsx"
-    export_data_reconciliation(rec, str(path))
-    cells = [c for ws in load_workbook(path).worksheets for row in ws.iter_rows() for c in row]
-    assert not any(c.data_type == "f" for c in cells)
-    assert any(c.value == "=1+1" for c in cells)
 
 
 # ------------------------------------------------------------ storage / API

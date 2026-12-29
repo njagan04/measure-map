@@ -14,7 +14,7 @@ anywhere.
 - Compare the data exported from a visual with an Excel or CSV tab, or any two tabs
 - Every row is marked as a match, a different value, or missing on one side
 - The likely causes of a difference are ranked, for example filters, timing, units or rounding
-- Save the setup as a template to run it again next month, and export the result to Excel
+- Save the setup as a template to run it again next month
 
 ## Run it
 

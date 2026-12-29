@@ -77,13 +77,11 @@ function show(data) {
 // --------------------------------------------------------------------- frame
 function render() {
   const panes = model && view !== "compare";
-  $("data").hidden = $("query").hidden = !panes;
+  document.querySelectorAll("#data, #query, .grip").forEach((el) => (el.hidden = !panes));
   $("tabs").hidden = !panes || view !== "report";
   $("file").textContent = model ? model.name : "";
   $("refresh").hidden = !model;
   $("where").textContent = { report: "Report", model: "Model", compare: "Reconcile" }[view];
-  $("export").title = view === "compare" ? "Save this comparison as an Excel file" : `Save an Excel list of what ${info.get(focus?.id)?.name} uses and where it is used`;
-  $("export").hidden = view === "compare" ? !compare.out?.result : view !== "report" || !focus;
   document.querySelectorAll("[data-view]").forEach((b) => {
     b.classList.toggle("on", b.dataset.view === view);
     b.setAttribute("aria-current", b.dataset.view === view);
@@ -158,7 +156,7 @@ function showQuery(one) {
     : [h("p", { class: "soft" }, "Click a visual, measure, column or table to see its query here.")]));
   paneTitle("Query");
 }
-/** The pane on the left: queries, or on the Model tab the things to check. */
+/** The pane on the left: queries, or on the Model view the things to check. */
 function paneTitle(title) {
   $("query").querySelector("h2").textContent = title;
   $("query").setAttribute("aria-label", title);
@@ -662,7 +660,7 @@ function results(r) {
     r.hypotheses.length ? h("h3", {}, "Most likely causes") : null,
     r.hypotheses.slice(0, 3).map((c) => h("details", {}, h("summary", {}, c.title), c.facts.map((f) => h("p", {}, f)), h("p", { class: "soft" }, c.suggested_action))),
     [...new Set([...r.warnings, ...compare.out.notes])].map((w) => h("p", { class: "soft" }, w)),
-    h("h3", {}, r.row_count > r.rows.length ? `Rows: first ${num(r.rows.length)} of ${num(r.row_count)}. Export has them all.` : "Rows"),
+    h("h3", {}, r.row_count > r.rows.length ? `Rows: first ${num(r.rows.length)} of ${num(r.row_count)}, differences first` : "Rows"),
     h("table", {},
       h("tr", {}, h("th", {}, "Result"), r.keys.map((k) => h("th", {}, k)), r.values.flatMap((v) => [`${v}: Power BI`, `${v}: Excel`, "Difference"]).map((t) => h("th", { class: "n" }, t))),
       r.rows.map((row) => h("tr", {}, h("td", { class: RESULT[row.status][1] }, RESULT[row.status][0]), r.keys.map((k) => h("td", {}, String(row.keys[k] ?? ""))),
@@ -690,10 +688,6 @@ for (const el of [$("menu"), $("views")]) { el.addEventListener("mouseenter", ()
 $("menu").onclick = (e) => { showViews(0); if (!e.detail) setTimeout(() => $("views").querySelector(".on").focus(), 20); };
 for (const [button, box] of [["menu", "views"], ["open", "files"]]) $(box).addEventListener("toggle", (e) => $(button).setAttribute("aria-expanded", e.newState === "open"));
 $("refresh").onclick = () => openWith("refresh");
-$("export").onclick = async () => {
-  const path = view === "compare" ? await call("Writing the Excel file…", "export_compare") : await call("Writing the Excel file…", "export_lineage", focus.id);
-  if (path) toast(`Saved to ${path}`);
-};
 document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => {
   turn++;
   if (b.dataset.view === "report" && view === "report") focus = null; // a second click goes back to the page
@@ -712,7 +706,32 @@ addEventListener("keydown", (e) => {
   }
 });
 let resizing;
-addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => model && view !== "compare" && render(), 150); });
+new ResizeObserver(() => { // the window or a pane got another size: fit the page again (a lineage redraws its own lines)
+  clearTimeout(resizing);
+  resizing = setTimeout(() => model && view === "report" && !focus && page && renderPage(), 60);
+}).observe($("view"));
+/** Drag the edge of a pane, or use the arrow keys; a double click gives it its own width back. The width is kept. */
+for (const grip of document.querySelectorAll(".grip")) {
+  const pane = $(grip.dataset.pane), key = `width of ${pane.id}`, way = pane.id === "query" ? 1 : -1;
+  const set = (width) => {
+    pane.style.width = width ? `${width}px` : "";
+    grip.setAttribute("aria-valuenow", Math.round(pane.offsetWidth));
+  };
+  const keep = () => localStorage.setItem(key, pane.offsetWidth);
+  set(Number(localStorage.getItem(key)));
+  grip.onpointerdown = (e) => {
+    const from = e.clientX, width = pane.offsetWidth;
+    grip.setPointerCapture(e.pointerId);
+    grip.onpointermove = (m) => set(width + (m.clientX - from) * way);
+    grip.onlostpointercapture = () => { grip.onpointermove = null; keep(); };
+    e.preventDefault(); // no text gets selected on the way
+  };
+  grip.onkeydown = (e) => {
+    const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+    if (step) { set(pane.offsetWidth + step * way); keep(); }
+  };
+  grip.ondblclick = () => { set(0); localStorage.removeItem(key); };
+}
 async function begin() {
   render();
   await openWith("start");

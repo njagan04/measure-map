@@ -17,21 +17,24 @@
       <div id="files" popover aria-label="Open a file"></div>
       <span id="file"></span>
       <button id="refresh" title="Read the file again" aria-label="Refresh: read the file again" hidden><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg></button>
-      <button id="export" hidden><svg viewBox="0 0 24 24"><path d="M12 4v11m-4-4 4 4 4-4M5 20h14" /></svg>Export to Excel</button>
     </header>
     <main id="main">
       <aside id="query" aria-label="Query">
         <h2>Query</h2>
         <div id="formula"></div>
       </aside>
-      <section id="view"></section>
+      <div class="grip" data-pane="query" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of the left pane"></div>
+      <section id="center">
+        <div id="view"></div>
+        <nav id="tabs" aria-label="Pages"></nav>
+      </section>
+      <div class="grip" data-pane="data" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of the right pane"></div>
       <aside id="data" aria-label="Data">
         <h2>Data</h2>
         <input id="search" type="search" placeholder="Search measures and columns" aria-label="Search measures and columns" />
         <div id="tree"></div>
       </aside>
     </main>
-    <nav id="tabs" aria-label="Pages"></nav>
     <div id="busy" role="status" hidden></div>
     <div id="toast" role="alert" hidden></div>
     <script src="sketch.js"></script>
