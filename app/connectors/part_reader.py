@@ -98,7 +98,10 @@ class _PartLoader(DataModelLoader):
             return super()._DataModelLoader__process_multi_threaded(file)
         window = self._own_window(file)
         chunks, first_chunks, first_groups, groups, _ = (int.from_bytes(window.read(8), "little") for _ in range(5))
-        sizes = chain(repeat(first_chunks, first_groups), repeat(chunks, groups))
+        # an empty group reads nothing, so a damaged file with billions of them would never end
+        sizes = chain(
+            repeat(first_chunks, first_groups if first_chunks else 0), repeat(chunks, groups if chunks else 0)
+        )
         self._data_model.decompressed_data = PartModel(window, sizes)
 
 

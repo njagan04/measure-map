@@ -70,6 +70,17 @@ def test_a_model_packed_again_by_the_zip_is_unpacked_in_full(tmp_path, no_parsin
     model.close()
 
 
+def test_a_damaged_file_with_endless_empty_groups_ends(tmp_path, no_parsing):
+    path = tmp_path / "a.pbix"
+    head = "This backup was created using multithreaded XPrs9.".encode("utf-16le").ljust(102, b"\0")
+    counts = b"".join(n.to_bytes(8, "little") for n in (0, 0, 2**40, 2**40, CHUNK))
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("DataModel", head + counts + b"x" * 100)
+    model = _PartLoader(str(path), on_disk=True).data_model.decompressed_data
+    assert len(model) == 0
+    model.close()
+
+
 def test_falls_back_to_the_full_unpacking(tmp_path, monkeypatch):
     used = []
 
