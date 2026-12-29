@@ -10,7 +10,14 @@ import pytest
 
 from app.connectors.base import CapabilityError, QueryResult, make_relationship
 from app.connectors.model_file import REPORT_ID, FilterSet, LoadedModel, LoadedPage, ModelFileConnector
-from app.connectors.pbip import FieldRef, VisualDef, filter_conditions, parse_literal, parse_tmdl_relationships
+from app.connectors.pbip import (
+    FieldRef,
+    VisualDef,
+    filter_conditions,
+    parse_literal,
+    parse_tmdl_relationships,
+    parse_visual_json,
+)
 from app.models.snapshot import FilterContext
 
 
@@ -346,3 +353,36 @@ def test_a_file_that_keeps_crashing_the_reader_gets_a_clear_message(isolated_sto
     with pytest.raises(CapabilityError) as e:
         store.sync("CONN0001", "file")
     assert str(e.value) == READ_FAILED
+
+
+def test_a_visual_uses_what_its_title_colours_and_parameters_name():
+    def field(kind, prop):
+        return {kind: {"Expression": {"SourceRef": {"Entity": "Sales"}}, "Property": prop}}
+
+    visual = parse_visual_json(
+        "v1",
+        {
+            "visual": {
+                "visualType": "lineChart",
+                "query": {
+                    "queryState": {
+                        "Y": {
+                            "projections": [{"field": field("Measure", "Total")}],
+                            "fieldParameters": [{"parameterExpr": field("Column", "Pick a KPI")}],
+                        }
+                    }
+                },
+                "objects": {
+                    "dataPoint": [
+                        {
+                            "properties": {"fill": {"expr": field("Measure", "Colour")}},
+                            "selector": {"data": [{"scopeId": field("Column", "Left over")}]},
+                        }
+                    ]
+                },
+                "visualContainerObjects": {"title": [{"properties": {"text": {"expr": field("Measure", "Title")}}}]},
+            }
+        },
+    )
+    assert [f.property for f in visual.measures] == ["Total"]
+    assert {f.property for f in visual.also_uses} == {"Pick a KPI", "Colour", "Title"}
