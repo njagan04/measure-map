@@ -142,7 +142,7 @@ function renderData() {
 function queryOf({ id, opens }) {
   const x = info.get(opens || id), table = info.get(x?.table);
   if (!x) return h("p", { class: "bad" }, "The report uses this field, but the model doesn't have it.");
-  const own = x.expression && [h("h3", {}, language(x)), code(x.expression.trim())];
+  const own = x.expression && [h("h3", {}, language(x)), code(x.expression.trim()), x.explanation && h("p", { class: "soft" }, x.explanation)];
   const from = x.type === "COLUMN" && !own && table?.expression && [h("p", { class: "soft" }, `Comes with the table ${table.name}:`), h("h3", {}, language(table)), code(table.expression.trim())];
   if (opens) return [h("h3", {}, "DAX"), code(id), h("p", { class: "soft" }, "No written measure: the visual adds up this column itself."), own || from];
   return own || from || h("p", { class: "soft" }, "The file has no query for this.");
@@ -278,7 +278,7 @@ function levels(nodes, edges, side) {
   return found;
 }
 function laneEl(title, cards, tag) {
-  return h("div", { class: "lane" }, title && h("h3", {}, title), cards.map((c) =>
+  return h("div", { class: "lane" }, h("h3", {}, title), cards.map((c) =>
     h("div", { class: `card ${c.id === "?" ? "gone" : ""}` },
       h("button", { class: "head", "data-node": c.id, "data-alone": c.id, disabled: c.id === "?" || c.plain, title: c.name }, icon("TABLE"), h("span", {}, c.name)),
       c.source && h("div", { class: "source", title: info.get(c.id)?.source }, c.source),
@@ -290,6 +290,71 @@ function meaning(edge, to) {
   const x = info.get(to);
   if (x?.type === "VISUAL") return edge.filter ? "filters" : "is used in";
   return x?.type === "MEASURE" ? "is in the formula of" : "is used to make";
+}
+const numbers = new WeakMap();
+let last = 0;
+const number_of = (el) => numbers.get(el) ?? (numbers.set(el, ++last), last);
+/**
+ * Straight lines with rounded corners, as in Power BI's model view. A line only goes up or down between two
+ * columns, and crosses a column where no card is: straight on if it can, else through the nearest opening.
+ * Lines to the same target run together; others get their own track. Returns one path per link.
+ */
+function routes(columns, links, box) {
+  const cols = columns.map((el) => {
+    const r = box(el), cards = [...el.children].filter((c) => c.getClientRects().length).map(box);
+    if (cards.length > 1 && el.firstElementChild.matches("h3")) cards.splice(0, 2, { ...cards[1], t: cards[0].t }); // a title belongs to its first card
+    if (el.matches(".right") && cards.length) Object.assign(r, { l: cards[0].l });
+    return { ...r, cards };
+  });
+  const tracks = new Map(); // a gap between columns, or an opening between cards -> who runs there
+  const track = (where, who) => { if (!tracks.has(where)) tracks.set(where, []); if (!tracks.get(where).includes(who)) tracks.get(where).push(who); return () => [tracks.get(where).indexOf(who), tracks.get(where).length]; };
+  const at = (y) => (typeof y === "number" ? y : y.near);
+  /** Where a line at height y crosses column k on its way to height goal. */
+  const crossing = (k, y, goal, who) => {
+    const { cards } = cols[k];
+    const slack = typeof y === "number" ? 4 : 12; // a line between two cards may still shift a little
+    if (!cards.some((c) => at(y) > c.t - slack && at(y) < c.b + slack)) return y;
+    const openings = [...cards.slice(1).map((c, n) => [cards[n].b, c.t]), [cards.at(-1).b, Infinity]];
+    if (cards[0].t > 40) openings.unshift([-Infinity, cards[0].t]);
+    const near = ([lo, hi]) => (lo === -Infinity ? hi - 12 : hi === Infinity ? lo + 12 : (lo + hi) / 2);
+    const cost = (o) => Math.abs(near(o) - at(y)) + Math.abs(near(o) - goal);
+    const [lo, hi] = openings.reduce((best, o) => (cost(o) < cost(best) ? o : best)), place = track(`${k} ${lo}`, who);
+    if (lo === -Infinity) return hi - 10 - place()[0] * 5;
+    if (hi === Infinity) return lo + 10 + place()[0] * 5;
+    return { near: near([lo, hi]), get: () => { const [n, all] = place(); return lo + ((n + 1) * (hi - lo)) / (all + 1); } };
+  };
+  const plans = links.map(({ a, b, key, filter }) => {
+    const p = box(a), q = box(b), dip = filter ? 7 : 0; // a filter runs just below, so it never hides a solid line
+    const i = columns.findIndex((c) => c.contains(a)), j = columns.findIndex((c) => c.contains(b)), end = q.y + dip;
+    let y = p.y + dip;
+    if (i === j) { const x = track(`gap ${i + 1}`, key); return [[p.r, y], [[i + 1, x], y], [[i + 1, x], end], [q.r, end]]; }
+    if (i < j && p.r > q.l) return null; // slid under the visual
+    const step = i < j ? 1 : -1, points = [[i < j ? p.r : p.l, y]]; // a calculated table can be made from a measure: that line runs back
+    for (let k = i + step; k !== j + step; k += step) {
+      const next = k === j ? end : crossing(k, y, end, key), gap = i < j ? k : k + 1;
+      if (next !== y) { const x = track(`gap ${gap}`, key); points.push([[gap, x], y], [[gap, x], next]); }
+      y = next;
+    }
+    return [...points, [i < j ? q.l : q.r, y]];
+  });
+  const flat = ([x, y]) => {
+    if (typeof x !== "number") {
+      const [k, place] = x, [n, all] = place(), r = cols[k]?.l ?? cols[k - 1].r + 40, l = Math.min(cols[k - 1].r, r - 34);
+      x = l + 8 + ((n + 0.5) * (r - l - 22)) / all; // room for the arrow on the right
+    }
+    return [x, typeof y === "number" ? y : y.get()];
+  };
+  return plans.map((plan) => {
+    if (!plan) return null;
+    const pts = plan.map(flat);
+    let d = `M${pts[0].join(" ")}`;
+    for (let n = 1; n < pts.length - 1; n++) { // round each corner
+      const [o, c, e] = [pts[n - 1], pts[n], pts[n + 1]], far = (u) => Math.hypot(u[0] - c[0], u[1] - c[1]), r = Math.min(16, far(o) / 2, far(e) / 2);
+      const to = (u) => [0, 1].map((m) => (c[m] + ((u[m] - c[m]) * r) / (far(u) || 1)).toFixed(1)).join(" ");
+      d += `L${to(o)}Q${c.map((v) => v.toFixed(1)).join(" ")} ${to(e)}`;
+    }
+    return `${d}L${pts.at(-1).join(" ")}`;
+  });
 }
 /**
  * The lines on a board, between elements marked data-node. Nothing picked: one soft line
@@ -315,22 +380,22 @@ function wires(board, edges) {
   }
   function paint() {
     const base = board.getBoundingClientRect(), wide = board.scrollWidth > board.clientWidth;
-    board.classList.toggle("wide", wide); // the columns then slide under the right side, and lines end at its edge
-    const box = (el) => { const r = el.getBoundingClientRect(); return { l: (wide && el.matches(".stage") ? el.parentElement.getBoundingClientRect() : r).left - base.left + board.scrollLeft, r: r.right - base.left + board.scrollLeft, y: r.top + Math.min(r.height / 2, 90) - base.top + board.scrollTop }; };
-    const out = new Map();
+    board.classList.toggle("wide", wide); // the columns then slide under the visual
+    const box = (el) => { const r = el.getBoundingClientRect(), l = r.left - base.left + board.scrollLeft, t = r.top - base.top + board.scrollTop; return { l, r: l + r.width, t, b: t + r.height, y: t + Math.min(r.height / 2, 90) }; };
+    const pairs = new Map();
     for (const e of edges) {
       if (kept && !kept.has(e)) continue;
       const hot = line ? line.includes(e) : path?.has(e);
       const [a, b] = [e.from, e.to].map((id) => (hot || spot.get(id).matches(".result") ? spot.get(id) : spot.get(id).closest(".card") || spot.get(id)));
       if (!a.getClientRects().length || !b.getClientRects().length) continue; // hidden
       if (a === b || a.closest(".card") === b || b.closest(".card") === a || (a.classList.contains("head") && a.closest(".card") === b.closest(".card"))) continue;
-      const p = box(a), q = box(b), same = Math.abs(p.l - q.l) < 60;
-      // straight on until the gap before its target, so a line never seems to come out of a box in between
-      const x1 = p.r, x2 = same ? q.r : q.l, turn = same ? x1 : Math.max(x1, x2 - 44), bend = same ? 24 : Math.max(20, (x2 - turn) * 0.6);
-      const d = `M${x1} ${p.y}H${turn}C${turn + bend} ${p.y} ${same ? x2 + bend : x2 - bend} ${q.y} ${x2} ${q.y}`;
-      const old = out.get(d);
-      out.set(d, { hot, filter: e.filter && (old?.filter ?? true), edges: [...(old?.edges || []), e] });
+      if (!pairs.has(a)) pairs.set(a, new Map());
+      const key = `${number_of(b)}${e.filter ? "f" : ""}${hot ? "h" : ""}`, old = pairs.get(a).get(key);
+      pairs.get(a).set(key, { a, b, key, hot, filter: e.filter, edges: [...(old?.edges || []), e] });
     }
+    const links = [...pairs.values()].flatMap((m) => [...m.values()]), out = new Map();
+    const d = routes([...board.querySelectorAll(".lane, .right")].filter((l) => l.getClientRects().length), links, box);
+    links.forEach((x, n) => d[n] && out.set(d[n], out.has(d[n]) ? { ...out.get(d[n]), edges: [...out.get(d[n]).edges, ...x.edges] } : x));
     svg.replaceChildren(h("marker", { id: "arrow", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 8, markerHeight: 8, markerUnits: "userSpaceOnUse", orient: "auto" }, h("path", { d: "M0 0L8 4L0 8z", fill: "context-stroke", stroke: "none" })), ...[...out].sort((a, b) => !!a[1].hot - !!b[1].hot).flatMap(([d, x]) => [
       h("path", { d, "marker-end": "url(#arrow)", class: `link ${x.filter ? "filter" : ""} ${x.hot ? "near" : near ? "far" : ""}` }),
       h("path", { d, class: "hit", onclick: (e) => { e.stopPropagation(); follow(x.edges, e); } })]));
@@ -359,7 +424,7 @@ function wires(board, edges) {
     paint();
   }
   new ResizeObserver(paint).observe(board); // the window or the Query pane got another size
-  board.addEventListener("scroll", () => requestAnimationFrame(paint)); // the visual stays put while the cards scroll
+  board.addEventListener("scroll", paint); // the visual stays put while the cards scroll
   board.querySelectorAll("button[data-node]").forEach((el) => { // pointing at a field shows its path
     el.addEventListener("mouseenter", () => line || kept || mark(el.dataset.node));
     el.addEventListener("mouseleave", () => line || kept || mark(null));
@@ -369,6 +434,7 @@ function wires(board, edges) {
     if (el) only(el.classList.contains("alone") ? null : el);
     else if (!e.target.closest("button, .pop")) mark(null);
   });
+  if (board.querySelector(".stage")) board.scrollLeft = board.scrollWidth; // too many columns: start at the measures next to the visual
   paint();
   /** Leaves only one field on the board: what it is built from and what is built from it here. Its formula is in the Query pane. */
   function only(el) {
@@ -408,10 +474,10 @@ function renderVisual() {
   const v = info.get(focus.id);
   const direct = new Map(focus.edges.filter((e) => e.to === v.id).map((e) => [e.from, e]));
   const shown = new Set(v.shows);
-  // the board shows what the visual is calculated from; a field that only filters it is listed under the visual
+  // what the visual is calculated from, and the fields that filter it; not what those filters are made of
   const flow = focus.edges.filter((e) => !e.filter), into = Map.groupBy(flow, (e) => e.to), used = new Set([v.id]);
   for (const id of used) for (const e of into.get(id) || []) used.add(e.from);
-  const nodes = focus.nodes.filter((n) => used.has(n.id)), filters = focus.nodes.filter((n) => !used.has(n.id) && direct.has(n.id));
+  const nodes = focus.nodes.filter((n) => used.has(n.id) || direct.has(n.id));
   const level = levels(nodes, flow, "from");
   const lanes = cardsOf(nodes, (n) => level.get(n.id) ?? 0); // 0: tables and columns
   // a column that the visual adds up itself has no measure: show the sum it makes, between the column and the visual
@@ -422,7 +488,7 @@ function renderVisual() {
   }
   if (own.size) lanes.set(1, [{ id: "?own", name: "Worked out in this visual", plain: true, rows: [...own.values()] }, ...(lanes.get(1) || [])]);
   const summed = new Map([...own.values()].map((o) => [o.opens, o.id]));
-  const edges = flow.filter((e) => used.has(e.to)).flatMap((e) => (e.to === v.id && summed.has(e.from) ? [{ ...e, to: summed.get(e.from) }, { ...e, from: summed.get(e.from) }] : [e]));
+  const edges = focus.edges.filter((e) => used.has(e.to)).flatMap((e) => (e.to === v.id && !e.filter && summed.has(e.from) ? [{ ...e, to: summed.get(e.from) }, { ...e, from: summed.get(e.from) }] : [e]));
   const tag = (n) => (n.opens ? null : !direct.has(n.id) ? (level.get(n.id) === 1 ? "indirect" : null) : shown.has(n.id) ? null : direct.get(n.id).filter ? `${v.filter_from[n.id] || "visual"} filter` : "title or format");
   const gone = [...direct.keys()].filter((id) => !info.has(id)).length, [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], room = Math.max(300, Math.min(540, $("view").clientWidth - 76 - lanes.size * 220));
   const scale = Math.min(room / w, 420 / height, 1.7);
@@ -431,11 +497,9 @@ function renderVisual() {
   const board = h("div", { class: "board" },
     [...lanes.keys()].sort((a, b) => (b || 99) - (a || 99)).map((l) => laneEl(l > 1 ? "Measures behind them" : l ? "Measures" : "Tables and columns", lanes.get(l), tag)),
     h("div", { class: "right" }, stage,
-      gone > 0 && h("p", { class: "facts bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`),
-      filters.length > 0 && laneEl("", [{ id: "?filters", name: "Filters on this visual", plain: true, rows: filters.sort(by("name")) }], tag)));
+      gone > 0 && h("p", { class: "facts bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`)));
   $("view").replaceChildren(h("div", { class: "sheet" }, header(v.title, `Visual on ${v.page.name}`, "Built from  →"), board));
   wires(board, edges);
-  board.scrollLeft = board.scrollWidth; // too many columns: start at the measures next to the visual
   // only what the visual shows itself; a measure behind it is one click away
   queries = [...own.values(), ...v.shows.filter((id) => info.get(id)?.type === "MEASURE").map((id) => info.get(id))];
   if (!queries.length) queries = v.shows.filter((id) => info.has(id)).map((id) => info.get(id)); // a slicer, for example
@@ -482,7 +546,6 @@ function renderField() {
         h("div", { class: "fact-head" }, icon(x.type), h("b", {}, x.name)),
         x.description && h("p", {}, x.description),
         x.unresolved?.length > 0 && h("p", { class: "bad" }, `Not found in the model: ${x.unresolved.join(", ")}`),
-        x.explanation && h("p", {}, x.explanation),
         x.source && h("p", { class: "soft" }, `Loaded from ${x.source}`),
         h("p", {}, h("span", { class: `risk ${risk}` }, `${risk.toLowerCase()} risk to change`)),
         h("p", {}, users.size ? `${plural(users.size, "visual")} on ${plural(pages.length, "page")} would change with it.` : "No visual in this report uses it."),
