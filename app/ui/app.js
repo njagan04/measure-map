@@ -80,8 +80,10 @@ function render() {
   $("data").hidden = $("query").hidden = !panes;
   $("tabs").hidden = !panes || view !== "report";
   $("file").textContent = model ? model.name : "";
-  $("refresh").disabled = !model;
-  $("export").disabled = view === "compare" ? !compare.out?.result : view !== "report" || !focus;
+  $("refresh").hidden = !model;
+  $("where").textContent = { report: "Report", model: "Model", compare: "Reconcile" }[view];
+  $("export").title = view === "compare" ? "Save this comparison as an Excel file" : `Save an Excel list of what ${info.get(focus?.id)?.name} uses and where it is used`;
+  $("export").hidden = view === "compare" ? !compare.out?.result : view !== "report" || !focus;
   document.querySelectorAll("[data-view]").forEach((b) => {
     b.classList.toggle("on", b.dataset.view === view);
     b.setAttribute("aria-current", b.dataset.view === view);
@@ -106,11 +108,12 @@ async function renderWelcome() {
       h("h1", {}, "See where every number comes from"),
       h("p", { class: "soft" }, "Your file is only read. It is never changed, copied or sent anywhere."),
       h("button", { class: "go", onclick: () => openWith("open") }, "Open a Power BI file"),
-      files.map((f) =>
-        h("div", { class: "file" },
-          h("button", { onclick: () => openWith("open_recent", f.id) }, h("b", {}, f.name), h("br"), h("span", { class: "soft" }, f.path)),
-          h("button", { title: "Remove from this list", "aria-label": `Remove ${f.name} from this list`, onclick: async () => { await call("", "forget", f.id); render(); } }, "✕")))));
+      recentFiles(files, render)));
 }
+const recentFiles = (files, forgot) => files.map((f) =>
+  h("div", { class: "file" },
+    h("button", { title: f.path, onclick: () => { $("files").hidePopover(); openWith("open_recent", f.id); } }, h("b", {}, f.name), h("br"), h("span", { class: "soft" }, f.path)),
+    h("button", { title: "Remove from this list", "aria-label": `Remove ${f.name} from this list`, onclick: async () => { await call("", "forget", f.id); forgot(); } }, "✕")));
 
 function renderTabs() {
   $("tabs").replaceChildren(...model.pages.map((p) =>
@@ -669,7 +672,23 @@ function results(r) {
 
 // --------------------------------------------------------------------- start
 $("search").oninput = () => renderData();
-$("open").onclick = () => openWith("open");
+/** The files opened before, under the Open button. */
+async function fillFiles() {
+  const files = (await call("", "recent")) || [];
+  $("files").replaceChildren(...recentFiles(files, fillFiles), h("button", { onclick: () => { $("files").hidePopover(); openWith("open"); } }, files.length ? "Choose another file…" : "Choose a file…"));
+}
+$("files").addEventListener("beforetoggle", (e) => {
+  if (e.newState !== "open") return;
+  $("files").style.left = `${$("open").offsetLeft}px`;
+  fillFiles();
+});
+// The sidebar opens when the mouse rests on its button, or with a click or Enter; it closes when the mouse leaves.
+let slide;
+const showViews = (wait) => { clearTimeout(slide); slide = setTimeout(() => $("views").showPopover(), wait); };
+const hideViews = () => { clearTimeout(slide); slide = setTimeout(() => $("views").hidePopover(), 250); };
+for (const el of [$("menu"), $("views")]) { el.addEventListener("mouseenter", () => showViews(120)); el.addEventListener("mouseleave", hideViews); }
+$("menu").onclick = (e) => { showViews(0); if (!e.detail) setTimeout(() => $("views").querySelector(".on").focus(), 20); };
+for (const [button, box] of [["menu", "views"], ["open", "files"]]) $(box).addEventListener("toggle", (e) => $(button).setAttribute("aria-expanded", e.newState === "open"));
 $("refresh").onclick = () => openWith("refresh");
 $("export").onclick = async () => {
   const path = view === "compare" ? await call("Writing the Excel file…", "export_compare") : await call("Writing the Excel file…", "export_lineage", focus.id);
@@ -679,10 +698,13 @@ document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => {
   turn++;
   if (b.dataset.view === "report" && view === "report") focus = null; // a second click goes back to the page
   view = b.dataset.view;
+  clearTimeout(slide);
+  $("views").hidePopover();
   render();
 }));
 addEventListener("keydown", (e) => {
   if (e.ctrlKey && e.key === "o") { e.preventDefault(); openWith("open"); }
+  if (document.querySelector(":popover-open")) return; // Esc closes an open menu first
   if (e.key === "Escape" && view === "report" && focus) { // one step at a time: the note on a line, the clicked field, then the page before
     const opened = document.querySelector(".pop") ? document.querySelector(".board") : document.querySelector(".alone");
     if (opened) opened.click();
