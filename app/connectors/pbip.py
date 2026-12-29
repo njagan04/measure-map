@@ -30,6 +30,7 @@ from app.connectors.base import (
     Relationship,
     make_relationship,
 )
+from app.connectors.look import look_of
 
 _NAME = r"'(?:[^']|'')+'|[^\s=]+(?:\s+[^\s=]+)*?"
 _OBJECT = re.compile(
@@ -292,6 +293,11 @@ class VisualDef:
     also_uses: list[FieldRef] = field(default_factory=list)  # titles, colour rules, field parameters, sorting...
     box: list[float] = field(default_factory=list)  # x, y, width, height on the page
     text: str = ""  # what a text box says
+    look: dict = field(default_factory=dict)  # colours, image, title shown or not (see look.py)
+    z: int = 0  # its place from back to front
+    hidden: bool = False  # by itself, or with the group it is in
+    parts: list[dict] = field(default_factory=list)  # what is in each of its wells (axis, legend, values...)
+    sort: str = ""  # "down" when its largest value comes first
 
 
 def page_boxes(items: dict[str, tuple[dict, str | None]]) -> dict[str, list[float]]:
@@ -302,8 +308,17 @@ def page_boxes(items: dict[str, tuple[dict, str | None]]) -> dict[str, list[floa
         value = position.get(key)
         return float(value) if isinstance(value, int | float) else 0.0
 
+    def depth(name: str) -> list[float]:
+        """What is in a group is stacked within the group."""
+        path, seen = [], set()
+        while name in items and name not in seen:
+            seen.add(name)
+            path.insert(0, number(items[name][0], "z"))
+            name = items[name][1]
+        return path
+
     out = {}
-    for name in sorted(items, key=lambda n: number(items[n][0], "z")):
+    for name in sorted(items, key=depth):
         position, group = items[name]
         x, y = number(position, "x"), number(position, "y")
         seen = {name}
@@ -312,6 +327,43 @@ def page_boxes(items: dict[str, tuple[dict, str | None]]) -> dict[str, list[floa
             x, y, group = x + number(items[group][0], "x"), y + number(items[group][0], "y"), items[group][1]
         out[name] = [round(v, 1) for v in (x, y, number(position, "width"), number(position, "height"))]
     return out
+
+
+def hidden_items(items: dict[str, tuple[bool, str | None]]) -> set[str]:
+    """What is not shown, from name -> (hidden itself, name of its group)."""
+    out = set()
+    for name in items:
+        at, seen = name, set()
+        while at in items and at not in seen:
+            seen.add(at)
+            if items[at][0]:
+                out.add(name)
+                break
+            at = items[at][1]
+    return out
+
+
+def add_part(visual: VisualDef, role: str, ref: FieldRef, query_name: str | None, shown_as: str | None) -> None:
+    """Note a field with the well it is in and the name the report gives it."""
+    visual.parts.append(
+        {
+            "role": role,
+            "id": ref.label(),
+            "name": shown_as or ref.property,
+            "measure": ref.kind in ("measure", "aggregation"),
+            "query": query_name or "",
+        }
+    )
+
+
+def sorted_by(query: dict) -> str:
+    """ "down" when the largest value comes first."""
+    try:
+        first = query["sortDefinition"]["sort"][0]
+        by_value = "Measure" in first["field"] or "Aggregation" in first["field"]
+        return "down" if by_value and first.get("direction") == "Descending" else ""
+    except (KeyError, IndexError, TypeError):
+        return ""
 
 
 def text_of(visual: dict) -> str:
@@ -411,15 +463,18 @@ def parse_visual_json(visual_id: str, raw: dict) -> VisualDef:
     definition = VisualDef(
         id=visual_id, title=title, visual_type=visual.get("visualType", "unknown"), text=text_of(visual)
     )
-    for _role, bucket in visual.get("query", {}).get("queryState", {}).items():
+    definition.look = look_of(visual.get("objects"), visual.get("visualContainerObjects"))
+    for role, bucket in visual.get("query", {}).get("queryState", {}).items():
         for projection in bucket.get("projections", []):
             ref = _field_ref(projection.get("field", {}))
             if ref is None:
                 continue
+            add_part(definition, role, ref, projection.get("queryRef"), projection.get("displayName"))
             if ref.kind in ("measure", "aggregation"):
                 definition.measures.append(ref)
             else:
                 definition.group_by.append(ref)
+    definition.sort = sorted_by(visual.get("query", {}))
     raw_filters = raw.get("filterConfig", {}).get("filters", [])
     definition.filters = filter_fields(raw_filters)
     definition.also_uses = other_fields([visual, raw_filters], definition)
@@ -430,12 +485,16 @@ def parse_visuals(raws: dict[str, dict]) -> list[VisualDef]:
     """Everything on a page, back to front. Groups only move what is in them."""
     names = {raw.get("name", key): key for key, raw in raws.items()}
     boxes = page_boxes({n: (raws[k].get("position", {}), raws[k].get("parentGroupName")) for n, k in names.items()})
+    hidden = hidden_items(
+        {n: (raws[k].get("isHidden") is True, raws[k].get("parentGroupName")) for n, k in names.items()}
+    )
     out = []
     for name, box in boxes.items():
         raw = raws[names[name]]
         if "visualGroup" not in raw:
             visual = parse_visual_json(names[name], raw)
             visual.box = box
+            visual.hidden = name in hidden
             out.append(visual)
     return out
 

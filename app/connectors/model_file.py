@@ -33,13 +33,16 @@ from app.connectors.base import (
     Table,
     make_relationship,
 )
+from app.connectors.look import DEFAULT_THEME, look_of, page_look, read_theme
 from app.connectors.pbip import (
     FieldRef,
     PbipProject,
     VisualDef,
     _field_ref,
+    add_part,
     column_id,
     filter_fields,
+    hidden_items,
     measure_id,
     other_fields,
     page_boxes,
@@ -78,7 +81,10 @@ class LoadedPage:
     decorations: list[VisualDef] = field(default_factory=list)  # shapes, text boxes, images, buttons
     size: list[float] = field(default_factory=lambda: [1280.0, 720.0])
 
+    look: dict = field(default_factory=dict)  # background colour and image
+
     def add(self, visual: VisualDef) -> None:
+        visual.z = len(self.visuals) + len(self.decorations)
         shows = visual.measures or visual.group_by or visual.also_uses
         (self.visuals if shows else self.decorations).append(visual)
 
@@ -102,6 +108,7 @@ class LoadedModel:
     row_counts: dict[str, int] = field(default_factory=dict)
     unresolved: dict[str, list[str]] = field(default_factory=dict)  # object -> DAX refs that don't resolve
     warnings: list[str] = field(default_factory=list)
+    theme: list[str] = field(default_factory=lambda: list(DEFAULT_THEME))
 
 
 @dataclass
@@ -269,6 +276,7 @@ def _pbir_report(z: zipfile.ZipFile, prefix: str = "Report/definition/") -> tupl
                 filters=filter_fields(meta.get("filterConfig", {}).get("filters", [])),
                 hidden=meta.get("visibility") == "HiddenInViewMode",
                 size=_page_size(meta),
+                look=page_look(meta),
             )
     raws: dict[str, dict[str, dict]] = {}
     for n in names:
@@ -315,6 +323,10 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
             hidden=section.get("visibility") == 1,
             size=_page_size(section),
         )
+        try:
+            page.look = page_look(json.loads(section.get("config") or "{}"))
+        except json.JSONDecodeError:
+            pass
         configs: dict[str, tuple[dict, dict]] = {}
         for i, vc in enumerate(section.get("visualContainers", [])):
             try:
@@ -323,6 +335,16 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
                 continue
             configs[config.get("name") or f"{page.id}-{i}"] = (config, vc)
         boxes = page_boxes({n: (vc, config.get("parentGroupName")) for n, (config, vc) in configs.items()})
+        hidden = hidden_items(
+            {
+                n: (
+                    (config.get("singleVisual") or {}).get("display", {}).get("mode") == "hidden"
+                    or (config.get("singleVisualGroup") or {}).get("isHidden") is True,
+                    config.get("parentGroupName"),
+                )
+                for n, (config, vc) in configs.items()
+            }
+        )
         for name, box in boxes.items():
             config, vc = configs[name]
             single = config.get("singleVisual")
@@ -333,14 +355,23 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
             visual = VisualDef(
                 id=name, title="", visual_type=single.get("visualType", "unknown"), box=box, text=text_of(single)
             )
+            visual.hidden = name in hidden
+            wells = {
+                p.get("queryRef"): role
+                for role, projections in (single.get("projections") or {}).items()
+                for p in projections
+            }
             for select in query.get("Select", []):
                 ref = _field_ref(select, aliases)
                 if ref is None:
                     continue
                 (visual.measures if ref.kind in ("measure", "aggregation") else visual.group_by).append(ref)
+                named = (single.get("columnProperties") or {}).get(select.get("Name")) or {}
+                add_part(visual, wells.get(select.get("Name"), ""), ref, select.get("Name"), named.get("displayName"))
             visual.filters = filters_of(vc)
             visual.also_uses = other_fields(single, visual, aliases)
             visual.title = _legacy_title(single) or ""
+            visual.look = look_of(single.get("objects"), single.get("vcObjects"))
             page.add(visual)
         pages.append(page)
     return pages, filters_of(layout)
@@ -359,6 +390,11 @@ _VISUAL_NAMES = {
 }
 
 
+def _and(names: list[str]) -> str:
+    names = list(dict.fromkeys(names))
+    return " and ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 1 else names[0]
+
+
 def _finish_titles(pages: list[LoadedPage]) -> None:
     """A visual without a title is named by its kind and first fields."""
     for page in pages:
@@ -369,7 +405,14 @@ def _finish_titles(pages: list[LoadedPage]) -> None:
                 kind = (
                     _VISUAL_NAMES.get(v.visual_type) or re.sub(r"(?<=[a-z])(?=[A-Z])", " ", v.visual_type).capitalize()
                 )
-                v.title = f"{kind}: {', '.join(fields[:3])}{more}" if fields else kind
+                values = [p["name"] for p in v.parts if p["measure"]]
+                across = [p["name"] for p in v.parts if not p["measure"]]
+                if (
+                    re.search("chart|waterfall", v.visual_type, re.I) and values and across
+                ):  # as Power BI titles a chart
+                    v.title = f"{_and(values)} by {_and(across)}"
+                else:
+                    v.title = f"{kind}: {', '.join(fields[:3])}{more}" if fields else kind
 
 
 def _report_from_zip(z: zipfile.ZipFile, warnings: list[str]) -> tuple[list[LoadedPage], list[FieldRef]]:
@@ -780,7 +823,14 @@ def _load_pbip(path: Path) -> LoadedModel:
             report_filters = _filters_in(_read_json(definition / "report.json"))
             for page_id, page_name in project.pages(report_dir):
                 meta = _read_json(definition / "pages" / page_id / "page.json")
-                page = LoadedPage(id=page_id, name=page_name, filters=_filters_in(meta), size=_page_size(meta))
+                page = LoadedPage(
+                    id=page_id,
+                    name=page_name,
+                    filters=_filters_in(meta),
+                    hidden=meta.get("visibility") == "HiddenInViewMode",
+                    size=_page_size(meta),
+                    look=page_look(meta),
+                )
                 for v in project.visuals(report_dir, page_id):
                     page.add(v)
                 pages.append(page)
@@ -809,4 +859,6 @@ def load_model_file(path: Path) -> LoadedModel:
     loader = _LOADERS.get(path.suffix.lower())
     if loader is None:
         raise ValueError(f"Can't read '{path.suffix}' files. Open a .pbix, .pbit, .bim or .pbip file.")
-    return loader(path)
+    model = loader(path)
+    model.theme = read_theme(path)
+    return model

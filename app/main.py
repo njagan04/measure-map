@@ -13,6 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from app.connectors.look import read_image
 from app.connectors.model_file import MODEL_FILES, LoadedModel
 from app.engine.data_reconciliation import reconcile_datasets
 from app.engine.excel_export import export_data_reconciliation, export_rows
@@ -112,6 +113,10 @@ class Api:
             overview = build_overview(model, graph)
             self._path, self._model, self._graph = path, model, graph
         return overview
+
+    def image(self, name: str) -> str | None:
+        """An image of the report itself: a background or a logo."""
+        return read_image(self._path, name) if self._path and self._path.exists() else None
 
     # ------------------------------------------------------------ compare
     def compare_pick(self, side: str) -> dict | None:
