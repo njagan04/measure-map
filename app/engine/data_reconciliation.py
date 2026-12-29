@@ -122,7 +122,6 @@ def reconcile_datasets(
     left: Dataset,
     right: Dataset,
     config: ReconciliationConfig,
-    reconciliation_id: str,
     name: str | None = None,
 ) -> DataReconciliation:
     validate_config(left, right, config)
@@ -243,10 +242,7 @@ def reconcile_datasets(
         warnings.append("No key columns: grand totals were compared, not individual rows.")
 
     result = DataReconciliation(
-        reconciliation_id=reconciliation_id,
         name=name or f"{left.name} vs {right.name}",
-        left_dataset_id=left.dataset_id,
-        right_dataset_id=right.dataset_id,
         left_name=left.name,
         right_name=right.name,
         config=config,

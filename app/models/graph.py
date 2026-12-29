@@ -117,15 +117,5 @@ class Edge(BaseModel):
     version: str = "v1"
 
 
-class CapabilityStatus(str, Enum):
-    """Per-extraction-mode capability, per spec Section 34."""
-
-    CAPABLE = "CAPABLE"
-    PARTIALLY_CAPABLE = "PARTIALLY_CAPABLE"
-    UNSUPPORTED = "UNSUPPORTED"
-    PERMISSION_DENIED = "PERMISSION_DENIED"
-    NOT_AVAILABLE = "NOT_AVAILABLE"
-
-
 def utcnow() -> datetime:
     return datetime.now(UTC)

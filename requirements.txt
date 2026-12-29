@@ -1,6 +1,4 @@
-fastapi>=0.110
-uvicorn[standard]>=0.29
 pydantic>=2.6
-python-multipart>=0.0.9
 openpyxl>=3.1
 pbixray>=0.15.6,<0.16   # row counts and relationships read its internal metadata
+pywebview>=6.2          # the window (Windows' own WebView2)

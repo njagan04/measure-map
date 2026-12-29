@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Measure Map</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header class="ribbon">
+      <button id="open"><svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z" /></svg>Open</button>
+      <button id="refresh" disabled><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>Refresh</button>
+      <i></i>
+      <button id="export" disabled><svg viewBox="0 0 24 24"><path d="M12 4v11m-4-4 4 4 4-4M5 20h14" /></svg>Export</button>
+      <span id="file"></span>
+    </header>
+    <main id="main">
+      <nav class="rail" aria-label="Views">
+        <button data-view="report"><svg viewBox="0 0 24 24"><path d="M4 20V10h4v10M10 20V4h4v16M16 20v-7h4v7M3 20h18" /></svg>Report</button>
+        <button data-view="model"><svg viewBox="0 0 24 24"><path d="M3 4h7v6H3zM14 14h7v6h-7zM10 7h7v7" /></svg>Model</button>
+        <button data-view="compare"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 7h14M5 7l-3 7h6zM19 7l-3 7h6zM8 21h8" /></svg>Reconcile</button>
+      </nav>
+      <section id="view"></section>
+      <aside id="data" aria-label="Data">
+        <h2>Data</h2>
+        <input id="search" type="search" placeholder="Search measures and columns" aria-label="Search measures and columns" />
+        <div id="tree"></div>
+      </aside>
+    </main>
+    <nav id="tabs" aria-label="Pages"></nav>
+    <div id="busy" role="status" hidden></div>
+    <div id="toast" role="alert" hidden></div>
+    <script src="sketch.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
