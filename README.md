@@ -7,7 +7,7 @@ anywhere.
 **Measure map**
 - **Lineage**: follow any visual, measure or column back to the Power Query source
 - **Impact**: what a change to a column, measure, table or relationship breaks, and what it may affect
-- **Measures**: the DAX, a plain-English explanation, and where each one is used
+- **Measures**: the DAX, and where each one is used
 - **Health check**: broken references, unused fields, risky relationships and similar problems
 
 **Reconciliation**

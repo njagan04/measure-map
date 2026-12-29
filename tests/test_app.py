@@ -59,6 +59,7 @@ def test_every_kind_of_object_has_a_lineage(tmp_path, project):
     assert ids(whole_page, "root") == {v["id"] for v in page["visuals"]}
     assert {"[Stock Value]", "Stock[Quantity]", "Stock"} <= ids(whole_page, "up")
     assert any(e["filter"] and e["from"] == "Calendar[Year]" for e in whole_page["edges"])  # the page's own filter
+    assert all(v["filter_from"] == {"Calendar[Year]": "page"} for v in page["visuals"])
 
     # where a measure is used: other measures, and the visuals that show them
     measure = api.trace("[Stock Value]")

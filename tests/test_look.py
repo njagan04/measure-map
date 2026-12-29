@@ -83,6 +83,14 @@ def test_a_chart_is_read_as_the_report_sets_it_up():
         ("Y", "Revenue", True),
     ]
     assert read.sort == "down"
+    # a column the visual adds up itself, also when it is shown as a share of the total
+    summed = {"Aggregation": {"Expression": column("Amount"), "Function": 0}}
+    share = {"Arithmetic": {"Left": summed, "Right": {"ScopedEval": {}}, "Operator": 3}}
+    for field in (summed, share):
+        card = parse_visual_json(
+            "c", {"visual": {"query": {"queryState": {"Values": {"projections": [{"field": field}]}}}}}
+        )
+        assert [(p["id"], p["function"]) for p in card.parts] == [("Sales[Amount]", "SUM")]
     look = css_look(read.look, ["#ffffff", "#000000", "#204060"])
     assert look["series"] == [["Region", "North", "rgb(32 64 96 / 1)"]]
     assert look["y"] == {"show": False} and look["widths"] == {"Sales.Total": 120}
