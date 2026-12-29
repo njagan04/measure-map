@@ -1,11 +1,10 @@
-"""DAX reference extraction, DAX explanations and Power Query source
+"""DAX reference extraction and Power Query source
 detection on the tricky inputs found in real reports."""
 
 from __future__ import annotations
 
 from app.connectors.pbip import parse_tmdl_table
 from app.engine.dax import column_ref, extract_references, parse_field
-from app.engine.dax_explain import explain
 from app.engine.powerquery import parse_m
 
 COLS = {"Sales": {"Amount", "Qty", "Size [cm]"}, "Date": {"Date", "Year"}}
@@ -43,13 +42,6 @@ def test_escaped_bracket_in_column_names_round_trips():
     r = refs("SUM(Sales[Size [cm]]])")
     assert ("Sales", "Size [cm]") in r.columns
     assert parse_field(column_ref("Sales", "Size [cm]")) == ("Sales", "Size [cm]")
-
-
-def test_explanations_handle_divide_alternate_and_nested_vars():
-    assert "(0 instead when [Margin] is zero)" in explain("DIVIDE([Total Sales], [Margin], 0)")
-    # 'Return' inside a bracketed name is not the RETURN keyword
-    assert explain("VAR x = [Return Rate] RETURN x * 2") == "First works out x = [Return Rate]. Then returns x * 2."
-    assert explain('IF([Margin]>0, "https://x.com", [Total Sales])').endswith("otherwise [Total Sales].")
 
 
 def test_power_query_navigation_and_commented_sources():

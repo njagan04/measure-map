@@ -352,6 +352,7 @@ def add_part(visual: VisualDef, role: str, ref: FieldRef, query_name: str | None
             "name": shown_as or ref.property,
             "measure": ref.kind in ("measure", "aggregation"),
             "query": query_name or "",
+            "function": ref.aggregation if ref.kind == "aggregation" else None,
         }
     )
 
@@ -399,6 +400,8 @@ def _field_ref(field_json: dict, aliases: dict[str, str] | None = None) -> Field
             inner.kind = "aggregation"
             inner.aggregation = _AGG_FUNCTIONS.get(field_json["Aggregation"].get("Function", 0), "SUM")
             return inner
+    if "Arithmetic" in field_json:  # "show value as": a percentage of the total, for example
+        return _field_ref(field_json["Arithmetic"].get("Left", {}), aliases)
     if "HierarchyLevel" in field_json:
         # date hierarchy (Year/Quarter/Month...) -> the underlying date column
         hier = field_json["HierarchyLevel"].get("Expression", {}).get("Hierarchy", {})
