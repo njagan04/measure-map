@@ -77,11 +77,11 @@ function show(data) {
 // --------------------------------------------------------------------- frame
 function render() {
   const panes = model && view !== "compare";
-  $("data").hidden = $("query").hidden = !panes;
+  document.querySelectorAll("#data, #query, .grip").forEach((el) => (el.hidden = !panes));
   $("tabs").hidden = !panes || view !== "report";
   $("file").textContent = model ? model.name : "";
-  $("refresh").disabled = !model;
-  $("export").disabled = view === "compare" ? !compare.out?.result : view !== "report" || !focus;
+  $("refresh").hidden = !model;
+  $("where").textContent = { report: "Report", model: "Model", compare: "Reconcile" }[view];
   document.querySelectorAll("[data-view]").forEach((b) => {
     b.classList.toggle("on", b.dataset.view === view);
     b.setAttribute("aria-current", b.dataset.view === view);
@@ -106,11 +106,12 @@ async function renderWelcome() {
       h("h1", {}, "See where every number comes from"),
       h("p", { class: "soft" }, "Your file is only read. It is never changed, copied or sent anywhere."),
       h("button", { class: "go", onclick: () => openWith("open") }, "Open a Power BI file"),
-      files.map((f) =>
-        h("div", { class: "file" },
-          h("button", { onclick: () => openWith("open_recent", f.id) }, h("b", {}, f.name), h("br"), h("span", { class: "soft" }, f.path)),
-          h("button", { title: "Remove from this list", "aria-label": `Remove ${f.name} from this list`, onclick: async () => { await call("", "forget", f.id); render(); } }, "✕")))));
+      recentFiles(files, render)));
 }
+const recentFiles = (files, forgot) => files.map((f) =>
+  h("div", { class: "file" },
+    h("button", { title: f.path, onclick: () => { $("files").hidePopover(); openWith("open_recent", f.id); } }, h("b", {}, f.name), h("br"), h("span", { class: "soft" }, f.path)),
+    h("button", { title: "Remove from this list", "aria-label": `Remove ${f.name} from this list`, onclick: async () => { await call("", "forget", f.id); forgot(); } }, "✕")));
 
 function renderTabs() {
   $("tabs").replaceChildren(...model.pages.map((p) =>
@@ -155,7 +156,7 @@ function showQuery(one) {
     : [h("p", { class: "soft" }, "Click a visual, measure, column or table to see its query here.")]));
   paneTitle("Query");
 }
-/** The pane on the left: queries, or on the Model tab the things to check. */
+/** The pane on the left: queries, or on the Model view the things to check. */
 function paneTitle(title) {
   $("query").querySelector("h2").textContent = title;
   $("query").setAttribute("aria-label", title);
@@ -659,7 +660,7 @@ function results(r) {
     r.hypotheses.length ? h("h3", {}, "Most likely causes") : null,
     r.hypotheses.slice(0, 3).map((c) => h("details", {}, h("summary", {}, c.title), c.facts.map((f) => h("p", {}, f)), h("p", { class: "soft" }, c.suggested_action))),
     [...new Set([...r.warnings, ...compare.out.notes])].map((w) => h("p", { class: "soft" }, w)),
-    h("h3", {}, r.row_count > r.rows.length ? `Rows: first ${num(r.rows.length)} of ${num(r.row_count)}. Export has them all.` : "Rows"),
+    h("h3", {}, r.row_count > r.rows.length ? `Rows: first ${num(r.rows.length)} of ${num(r.row_count)}, differences first` : "Rows"),
     h("table", {},
       h("tr", {}, h("th", {}, "Result"), r.keys.map((k) => h("th", {}, k)), r.values.flatMap((v) => [`${v}: Power BI`, `${v}: Excel`, "Difference"]).map((t) => h("th", { class: "n" }, t))),
       r.rows.map((row) => h("tr", {}, h("td", { class: RESULT[row.status][1] }, RESULT[row.status][0]), r.keys.map((k) => h("td", {}, String(row.keys[k] ?? ""))),
@@ -669,20 +670,48 @@ function results(r) {
 
 // --------------------------------------------------------------------- start
 $("search").oninput = () => renderData();
-$("open").onclick = () => openWith("open");
-$("refresh").onclick = () => openWith("refresh");
-$("export").onclick = async () => {
-  const path = view === "compare" ? await call("Writing the Excel file…", "export_compare") : await call("Writing the Excel file…", "export_lineage", focus.id);
-  if (path) toast(`Saved to ${path}`);
+/** The files opened before, under the Open button. */
+async function fillFiles() {
+  const files = (await call("", "recent")) || [];
+  $("files").replaceChildren(...recentFiles(files, fillFiles), h("button", { onclick: () => { $("files").hidePopover(); openWith("open"); } }, files.length ? "Choose another file…" : "Choose a file…"));
+}
+$("files").addEventListener("beforetoggle", (e) => {
+  if (e.newState !== "open") return;
+  $("files").style.left = `${$("open").offsetLeft}px`;
+  fillFiles();
+});
+// The sidebar: a click on its button docks it or closes it; resting the mouse there only shows it for a moment, over the panes.
+let slide;
+const views = $("views"), docked = () => !views.hidden && !views.classList.contains("peek");
+/** `how`: "dock", "peek" or "" (closed). */
+function sidebar(how) {
+  clearTimeout(slide);
+  views.hidden = !how;
+  views.classList.toggle("peek", how === "peek");
+  $("menu").setAttribute("aria-expanded", !!how);
+}
+for (const el of [$("menu"), views]) {
+  el.addEventListener("mouseenter", () => { clearTimeout(slide); if (views.hidden) slide = setTimeout(() => sidebar("peek"), 200); });
+  el.addEventListener("mouseleave", () => { clearTimeout(slide); if (!docked()) slide = setTimeout(() => sidebar(""), 250); });
+}
+$("menu").onclick = () => {
+  sidebar(docked() ? "" : "dock");
+  localStorage.setItem("sidebar", docked() ? "dock" : "");
 };
+sidebar(localStorage.getItem("sidebar"));
+$("files").addEventListener("toggle", (e) => $("open").setAttribute("aria-expanded", e.newState === "open"));
+$("refresh").onclick = () => openWith("refresh");
 document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => {
   turn++;
   if (b.dataset.view === "report" && view === "report") focus = null; // a second click goes back to the page
   view = b.dataset.view;
+  if (!docked()) sidebar("");
   render();
 }));
 addEventListener("keydown", (e) => {
   if (e.ctrlKey && e.key === "o") { e.preventDefault(); openWith("open"); }
+  if (document.querySelector(":popover-open")) return; // Esc closes an open menu first
+  if (e.key === "Escape" && views.classList.contains("peek")) return sidebar("");
   if (e.key === "Escape" && view === "report" && focus) { // one step at a time: the note on a line, the clicked field, then the page before
     const opened = document.querySelector(".pop") ? document.querySelector(".board") : document.querySelector(".alone");
     if (opened) opened.click();
@@ -690,7 +719,32 @@ addEventListener("keydown", (e) => {
   }
 });
 let resizing;
-addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => model && view !== "compare" && render(), 150); });
+new ResizeObserver(() => { // the window or a pane got another size: fit the page again (a lineage redraws its own lines)
+  clearTimeout(resizing);
+  resizing = setTimeout(() => model && view === "report" && !focus && page && renderPage(), 60);
+}).observe($("view"));
+/** Drag the edge of a pane, or use the arrow keys; a double click gives it its own width back. The width is kept. */
+for (const grip of document.querySelectorAll(".grip")) {
+  const pane = $(grip.dataset.pane), key = `width of ${pane.id}`, way = pane.id === "query" ? 1 : -1;
+  const set = (width) => {
+    pane.style.width = width ? `${width}px` : "";
+    grip.setAttribute("aria-valuenow", Math.round(pane.offsetWidth));
+  };
+  const keep = () => localStorage.setItem(key, pane.offsetWidth);
+  set(Number(localStorage.getItem(key)));
+  grip.onpointerdown = (e) => {
+    const from = e.clientX, width = pane.offsetWidth;
+    grip.setPointerCapture(e.pointerId);
+    grip.onpointermove = (m) => set(width + (m.clientX - from) * way);
+    grip.onlostpointercapture = () => { grip.onpointermove = null; keep(); };
+    e.preventDefault(); // no text gets selected on the way
+  };
+  grip.onkeydown = (e) => {
+    const step = { ArrowLeft: -20, ArrowRight: 20 }[e.key];
+    if (step) { set(pane.offsetWidth + step * way); keep(); }
+  };
+  grip.ondblclick = () => { set(0); localStorage.removeItem(key); };
+}
 async function begin() {
   render();
   await openWith("start");

@@ -1,4 +1,4 @@
-"""The app as its window uses it: open a file, trace anything in it, compare two files, export."""
+"""The app as its window uses it: open a file, trace anything in it, compare two files."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
-from openpyxl import load_workbook
 
 from app import main
 from app.main import UI, Api
@@ -109,27 +108,20 @@ def test_a_damaged_list_or_saved_entry_is_read_again(tmp_path, bim):
     assert api._load(bim)["counts"]["measures"] == 1
 
 
-def test_compare_two_files_and_export(tmp_path, project, monkeypatch):
+def test_compare_two_files(tmp_path, monkeypatch):
     api = Api(tmp_path / "data")
     picks = iter([ROOT / "samples/powerbi_export_stock_value.csv", ROOT / "samples/finance_stock_ledger_mar2026.xlsx"])
     monkeypatch.setattr(api, "_pick", lambda label, extensions: next(picks))
-    monkeypatch.setattr(api, "_save_as", lambda name: tmp_path / "out.xlsx")
     left, right = api.compare_pick("left"), api.compare_pick("right")
     sheets = {"left": left["sheets"][0], "right": right["sheets"][0]}
     out = api.compare(sheets)
     assert out["result"]["summary"]["matched"] == 3 and out["result"]["row_count"] == 6
+    assert out["result"]["rows"][-1]["status"] == "MATCH" != out["result"]["rows"][0]["status"]  # differences first
     json.dumps(out)  # it has to reach the page
 
     # the person changes the columns: compare on those instead
     out["config"]["value_columns"] = out["config"]["value_columns"][:1]
     assert len(api.compare(sheets, out["config"])["result"]["values"]) == 1
-    api.export_compare()
-    assert "Differences" in load_workbook(tmp_path / "out.xlsx").sheetnames
-
-    api._load(project)
-    api.export_lineage("[Stock Value]")
-    rows = [[c.value for c in r] for r in load_workbook(tmp_path / "out.xlsx").active.iter_rows(min_row=4)]
-    assert ["Used by", "Visual", "Stock Value by Product", "Overview", None] in rows
 
 
 def test_closing_a_dialog_does_nothing(tmp_path, monkeypatch):
@@ -173,3 +165,9 @@ def test_the_browser_version_only_answers_its_own_page(tmp_path, bim):
         server.shutdown()
         server.server_close()
     assert all(hasattr(Api, m) for m in METHODS)
+
+
+def test_loading_the_page_again_keeps_the_file_open(tmp_path, project):
+    api = Api(tmp_path / "data", project)
+    assert api.start()["name"] == api.start()["name"]
+    assert Api(tmp_path / "other").start() is None
