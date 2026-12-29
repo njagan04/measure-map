@@ -13,3 +13,7 @@ Thumbs.db
 *.sqlite3*
 *.pbix
 *.pbit
+
+# the built app
+/build/
+/dist/
