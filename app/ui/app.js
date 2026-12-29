@@ -153,6 +153,12 @@ function showQuery(one) {
   $("formula").replaceChildren(...(list.length ? list.map((q) =>
     h("details", { open: !!one || few }, h("summary", { title: q.name }, icon(q.type), h("b", {}, q.name)), queryOf(q)))
     : [h("p", { class: "soft" }, "Click a visual, measure, column or table to see its query here.")]));
+  paneTitle("Query");
+}
+/** The pane on the left: queries, or on the Model tab the things to check. */
+function paneTitle(title) {
+  $("query").querySelector("h2").textContent = title;
+  $("query").setAttribute("aria-label", title);
   $("query").scrollTop = 0;
 }
 
@@ -203,7 +209,7 @@ function image(el, name) {
 function visualBox(v, props) {
   const k = v.look, [, , w, height] = v.box, [top, right, bottom, left] = [0, 1, 2, 3].map((i) => k.padding?.[i] ?? (/slicer/i.test(v.kind) ? 2 : 5));
   const titled = k.title ?? !/card|slicer|table|matrix/i.test(v.kind); // as Power BI does when nothing is set
-  const size = ((k.title_size || 12) * 4) / 3, dates = v.parts.some((p) => !p.measure && /category|axis/i.test(p.role) && (/date/i.test(info.get(p.id)?.data_type) || /date|month|year|week|quarter/i.test(p.name)));
+  const size = ((k.title_size || 12) * 4) / 3, dates = /slicer/i.test(v.kind) ? /date|int|double|decimal/i.test(info.get(v.parts[0]?.id)?.data_type) : v.parts.some((p) => !p.measure && /category|axis/i.test(p.role) && (/date/i.test(info.get(p.id)?.data_type) || /date|month|year|week|quarter/i.test(p.name)));
   return h("div", { ...props, class: `visual ${props.class || ""}`, "data-id": v.id, css: { width: `${w}px`, height: `${height}px`, padding: `${top}px ${right}px ${bottom}px ${left}px`, background: k.back === false ? "transparent" : k.back_colour, "border-color": k.border } },
     titled && h("div", { class: "v-title", css: { color: k.title_colour, "font-size": `${size}px`, "font-weight": k.title_bold ? 700 : 500, "text-align": k.title_align } }, v.title),
     sketch(v, w - left - right - 2, height - top - bottom - 2 - (titled ? size * 1.45 : 0), dates));
@@ -226,7 +232,7 @@ function renderPage() {
   area.replaceChildren(
     paper(page, scale, (v) => {
       const start = (e) => go(v.id, e.currentTarget);
-      const props = { class: "live", role: "button", tabindex: 0, title: `${v.title}\nClick to see what it uses`, "aria-label": `${v.title}, see what it uses`, onclick: start, onkeydown: (e) => { if (e.key === "Enter") start(e); } };
+      const props = { class: "live", role: "button", tabindex: 0, title: `${v.title}${v.look.slicer?.chosen ? `\nSaved as: ${v.look.slicer.chosen}` : ""}\nClick to see what it uses`, "aria-label": `${v.title}, see what it uses`, onclick: start, onkeydown: (e) => { if (e.key === "Enter") start(e); } };
       return visualBox(v, props);
     }, true),
     h("p", { class: "soft" }, "Click a visual to see what it uses. Grey bars stand for values, which are not read."));
@@ -583,12 +589,12 @@ function renderModel() {
   $("view").replaceChildren(
     h("div", { class: "sheet" },
       h("header", { class: "bar" }, h("div", {}, h("h1", {}, "Model"), h("span", { class: "soft" }, "Point at a table, or click a line, to follow its relationships. Click a table to see where it is used."))),
-      h("div", { class: "split" }, board,
-        h("div", { class: "checks" }, h("h2", {}, checks.length ? `Things to check (${checks.length})` : "Nothing to check"),
-          checks.map((c) => h("details", {},
-            h("summary", {}, h("span", { class: `risk ${c.severity === "high" ? "HIGH" : c.severity === "medium" ? "MEDIUM" : ""}` }, c.severity), " ", c.title),
-            h("p", { class: "soft" }, c.detail),
-            (c.items || []).map((i) => (info.has(i) ? h("button", { class: "link-row", onclick: () => go(i) }, i) : h("p", {}, i)))))))));
+      board));
+  paneTitle(checks.length ? `Things to check (${checks.length})` : "Nothing to check");
+  $("formula").replaceChildren(...checks.map((c) => h("details", {},
+    h("summary", {}, h("span", { class: `risk ${c.severity === "high" ? "HIGH" : c.severity === "medium" ? "MEDIUM" : ""}` }, c.severity), " ", c.title),
+    h("p", { class: "soft" }, c.detail),
+    (c.items || []).map((i) => (info.has(i) ? h("button", { class: "link-row", onclick: () => go(i) }, i) : h("p", {}, i))))));
   wires(board, edges);
 }
 
