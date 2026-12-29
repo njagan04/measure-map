@@ -9,19 +9,16 @@ import pytest
 from openpyxl import Workbook
 
 from app.engine.data_reconciliation import reconcile_datasets
-from app.engine.datasets import build_dataset
 from app.engine.mapping import canonical_tokens, suggest_mapping
 from app.engine.values import normalize_key, parse_number
-from app.engine.variance import rate_volume
 from app.models.data_reconciliation import ColumnPair, ReconciliationConfig, ValueComparison
-from app.models.dataset import DatasetSpec, Transform
-from app.sources.files import detect_header_row, parse_table, read_table
+from app.sources.files import detect_header_row, make_dataset, parse_table, read_table
 
 SAMPLES = Path(__file__).resolve().parent.parent / "samples"
 
 
-def ds(name, columns, rows, transforms=None):
-    return build_dataset(name, name, DatasetSpec(kind="inline", transforms=transforms or []), columns, rows)
+def ds(name, columns, rows):
+    return make_dataset(name, columns, rows)
 
 
 # ------------------------------------------------------------------ values
@@ -85,17 +82,6 @@ def test_csv_with_semicolons_and_detect_header():
     assert table.columns == ["Code", "Name", "Amount"]
 
 
-def test_unpivot_transform_turns_month_columns_into_rows():
-    d = ds(
-        "wide",
-        ["Account", "Jan", "Feb"],
-        [{"Account": "Rev", "Jan": 1, "Feb": 2}],
-        transforms=[Transform(op="unpivot", columns=["Account"], var_name="Month", value_name="Amount")],
-    )
-    assert d.column_names() == ["Account", "Month", "Amount"]
-    assert d.rows == [{"Account": "Rev", "Month": "Jan", "Amount": 1}, {"Account": "Rev", "Month": "Feb", "Amount": 2}]
-
-
 # ----------------------------------------------------------------- mapping
 def test_canonical_tokens_strip_bi_aggregation_noise():
     assert canonical_tokens("SUM(Sales)") == canonical_tokens("Sum of Sales") == canonical_tokens("Sales") == ["sales"]
@@ -126,7 +112,7 @@ def _cfg(tol=0.0, **kw):
 def test_reconciliation_classifies_rows_and_bridge_adds_up():
     left = ds("A", ["K", "V"], [{"K": "a", "V": 10}, {"K": "b", "V": 20}, {"K": "c", "V": 5}])
     right = ds("B", ["K", "V"], [{"K": "A", "V": "10"}, {"K": "b", "V": 25}, {"K": "d", "V": 7}])
-    rec = reconcile_datasets(left, right, _cfg(), "R1")
+    rec = reconcile_datasets(left, right, _cfg())
     statuses = {r.keys["K"]: r.status for r in rec.rows}
     assert statuses == {"a": "MATCH", "b": "MISMATCH", "c": "ONLY_LEFT", "d": "ONLY_RIGHT"}
     vs = rec.value_summaries[0]
@@ -139,7 +125,7 @@ def test_reconciliation_classifies_rows_and_bridge_adds_up():
 def test_tolerance_and_duplicate_aggregation():
     left = ds("A", ["K", "V"], [{"K": "a", "V": 100.0}])
     right = ds("B", ["K", "V"], [{"K": "a", "V": 60.0}, {"K": "a", "V": 40.004}])
-    rec = reconcile_datasets(left, right, _cfg(tol=0.01), "R1")
+    rec = reconcile_datasets(left, right, _cfg(tol=0.01))
     assert rec.status == "MATCHED"
     assert rec.rows[0].right_rows == 2
 
@@ -148,7 +134,7 @@ def test_no_keys_compares_grand_totals():
     left = ds("Card", ["Total"], [{"Total": 3615900}])
     right = ds("Sheet", ["Amount"], [{"Amount": 3000000}, {"Amount": 615900}])
     cfg = ReconciliationConfig(value_columns=[ValueComparison(left="Total", right="Amount")])
-    rec = reconcile_datasets(left, right, cfg, "R1")
+    rec = reconcile_datasets(left, right, cfg)
     assert rec.status == "MATCHED"
 
 
@@ -160,13 +146,13 @@ def test_filters_restrict_rows():
         value_columns=[ValueComparison(left="V", right="V")],
         left_filters={"Y": ["2026"]},
     )
-    assert reconcile_datasets(left, right, cfg, "R1").status == "MATCHED"
+    assert reconcile_datasets(left, right, cfg).status == "MATCHED"
 
 
 def test_invalid_config_is_rejected():
     left = ds("A", ["K", "V"], [])
     with pytest.raises(ValueError, match="not a column"):
-        reconcile_datasets(left, left, ReconciliationConfig(value_columns=[ValueComparison(left="X", right="V")]), "R1")
+        reconcile_datasets(left, left, ReconciliationConfig(value_columns=[ValueComparison(left="X", right="V")]))
 
 
 # -------------------------------------------------------------- hypotheses
@@ -177,32 +163,32 @@ def _top(rec):
 def test_hypothesis_unit_mismatch():
     left = ds("A", ["K", "V"], [{"K": k, "V": v} for k, v in (("a", 12000), ("b", 5500), ("c", 800))])
     right = ds("B", ["K", "V"], [{"K": k, "V": v / 1000} for k, v in (("a", 12000), ("b", 5500), ("c", 800))])
-    top = _top(reconcile_datasets(left, right, _cfg(), "R1"))
-    assert top.category == "units" and "scale_right = 1000" in top.suggested_action
+    top = _top(reconcile_datasets(left, right, _cfg()))
+    assert top.category == "units" and "thousands" in top.title
 
 
 def test_hypothesis_missing_rows_fully_explain_variance_is_verified():
     left = ds("A", ["K", "V"], [{"K": "a", "V": 1}, {"K": "b", "V": 2}])
     right = ds("B", ["K", "V"], [{"K": "a", "V": 1}])
-    top = _top(reconcile_datasets(left, right, _cfg(), "R1"))
+    top = _top(reconcile_datasets(left, right, _cfg()))
     assert top.category == "missing_rows" and top.confidence.value == "VERIFIED"
 
 
 def test_hypothesis_key_format():
     left = ds("A", ["K", "V"], [{"K": "00123", "V": 1}, {"K": "00456", "V": 2}])
     right = ds("B", ["K", "V"], [{"K": "123", "V": 1}, {"K": "456", "V": 2}])
-    cats = [h.category for h in reconcile_datasets(left, right, _cfg(), "R1").hypotheses]
+    cats = [h.category for h in reconcile_datasets(left, right, _cfg()).hypotheses]
     assert "key_format" in cats
 
 
 def test_hypothesis_sign_flip_and_reclassification():
     left = ds("A", ["K", "V"], [{"K": "a", "V": 100}, {"K": "b", "V": -40}])
     right = ds("B", ["K", "V"], [{"K": "a", "V": -100}, {"K": "b", "V": 40}])
-    assert _top(reconcile_datasets(left, right, _cfg(), "R1")).category == "sign"
+    assert _top(reconcile_datasets(left, right, _cfg())).category == "sign"
 
     left = ds("A", ["K", "V"], [{"K": "a", "V": 100}, {"K": "b", "V": 50}])
     right = ds("B", ["K", "V"], [{"K": "a", "V": 80}, {"K": "b", "V": 70}])
-    assert "reclassification" in [h.category for h in reconcile_datasets(left, right, _cfg(), "R1").hypotheses]
+    assert "reclassification" in [h.category for h in reconcile_datasets(left, right, _cfg()).hypotheses]
 
 
 def test_hypothesis_period_cutoff():
@@ -212,31 +198,13 @@ def test_hypothesis_period_cutoff():
     cfg = ReconciliationConfig(
         key_columns=[ColumnPair(left="Month", right="Month")], value_columns=[ValueComparison(left="V", right="V")]
     )
-    assert "timing" in [h.category for h in reconcile_datasets(left, right, cfg, "R1").hypotheses]
+    assert "timing" in [h.category for h in reconcile_datasets(left, right, cfg).hypotheses]
 
 
 def test_matched_sources_say_so():
     left = ds("A", ["K", "V"], [{"K": "a", "V": 1}])
-    rec = reconcile_datasets(left, left, _cfg(), "R1")
+    rec = reconcile_datasets(left, left, _cfg())
     assert rec.status == "MATCHED" and _top(rec).category == "agreement"
 
 
 # ---------------------------------------------------------------- variance
-def test_rate_volume_explains_spec_variance_exactly():
-    from app.engine.datasets import rows_from_query_result
-    from app.models.snapshot import FilterContext
-    from tests.fakes import MockConnector
-
-    c = MockConnector()
-    sets = []
-    for year in ("2025", "2026"):
-        cols, rows = rows_from_query_result(
-            c.get_visual_data("R001", "P001", "V001", [FilterContext(field="Calendar[Year]", values=[year])])
-        )
-        sets.append(ds(year, cols, rows))
-    result = rate_volume(sets[0], sets[1], ["Product"], volume_column="Quantity", value_column="Stock Value")
-    assert result.total_change == pytest.approx(28_228.0)
-    assert result.rate_effect + result.volume_effect + result.interaction + result.new_or_lost == pytest.approx(
-        28_228.0
-    )
-    assert result.rate_effect == pytest.approx(8000 - 20000 + 8000 + 14100)

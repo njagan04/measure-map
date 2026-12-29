@@ -19,7 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from app.engine.values import is_blank, parse_number, to_jsonable
+from app.engine.values import infer_dtype, is_blank, parse_number, to_jsonable
+from app.models.dataset import Dataset, DatasetColumn
 
 EXCEL_EXTENSIONS = {".xlsx", ".xlsm", ".xltx", ".xltm"}
 TEXT_EXTENSIONS = {".csv", ".tsv", ".txt"}
@@ -330,7 +331,7 @@ def read_table(path: Path, sheet: str | None = None, header_row: int | None = No
     if missing:
         table.warnings.append(
             f"{missing} formula cell(s) have no saved result and read as blank — open the workbook in Excel, "
-            "let it recalculate, save, and upload again."
+            "let it recalculate, save, and compare again."
         )
     return table
 
@@ -357,3 +358,17 @@ def _filled(row: list[Any]) -> int:
 def _fmt_rows(rows: list[int]) -> str:
     shown = ", ".join(str(r) for r in rows[:8])
     return shown + (f" … +{len(rows) - 8} more" if len(rows) > 8 else "")
+
+
+def make_dataset(
+    name: str, columns: list[str], rows: list[dict[str, Any]], warnings: list[str] | None = None
+) -> Dataset:
+    typed = [DatasetColumn(name=c, dtype=infer_dtype([r.get(c) for r in rows[:1000]])) for c in columns]
+    return Dataset(name=name, columns=typed, rows=rows, warnings=warnings or [])
+
+
+def read_dataset(path: Path, sheet: str | None = None) -> Dataset:
+    table = read_table(path, sheet)
+    is_text = Path(path).suffix.lower() in TEXT_EXTENSIONS
+    name = Path(path).name if is_text else f"{Path(path).name} · {table.sheet}"
+    return make_dataset(name, table.columns, table.rows, table.warnings)

@@ -1,12 +1,4 @@
-"""
-Normalization layer (Section 32.1 architecture diagram: Metadata Extraction
--> Normalization -> Graph Builder).
-
-This is the only place in the codebase that knows how to turn a specific
-connector's raw shapes into the canonical Node/Edge graph. The engine
-(lineage, impact, reconciliation) never sees a Measure or a Column object —
-only Nodes and Edges.
-"""
+"""Turns the parts of a model into the nodes and edges of the lineage graph."""
 
 from __future__ import annotations
 
@@ -14,9 +6,7 @@ from app.connectors.base import (
     Column,
     Measure,
     Relationship,
-    Report,
     Table,
-    Visual,
 )
 from app.models.graph import Confidence, Edge, EdgeType, Node, NodeType
 
@@ -30,24 +20,6 @@ _DEPENDENCY_CONFIDENCE = {
 
 def data_source_id(source_ref: str) -> str:
     return f"SRC::{source_ref}"
-
-
-def normalize_report(report: Report) -> Node:
-    return Node(id=report.id, type=NodeType.REPORT, name=report.name, properties={"workspace_id": report.workspace_id})
-
-
-def normalize_visual(visual: Visual) -> tuple[Node, list[Edge]]:
-    node = Node(
-        id=visual.id,
-        type=NodeType.VISUAL,
-        name=visual.title,
-        parent_id=visual.page_id,
-        properties={"visual_type": visual.visual_type, "page_id": visual.page_id},
-    )
-    edges = [Edge(source_id=visual.id, target_id=visual.page_id, type=EdgeType.CONTAINED_IN)]
-    edges += [Edge(source_id=visual.id, target_id=measure_id, type=EdgeType.USES) for measure_id in visual.measure_ids]
-    edges += [Edge(source_id=visual.id, target_id=fid, type=EdgeType.FILTERED_BY) for fid in visual.filter_ids]
-    return node, edges
 
 
 def normalize_measure(measure: Measure) -> tuple[Node, list[Edge]]:

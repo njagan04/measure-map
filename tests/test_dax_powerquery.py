@@ -3,6 +3,7 @@ detection on the tricky inputs found in real reports."""
 
 from __future__ import annotations
 
+from app.connectors.pbip import parse_tmdl_table
 from app.engine.dax import column_ref, extract_references, parse_field
 from app.engine.dax_explain import explain
 from app.engine.powerquery import parse_m
@@ -71,3 +72,23 @@ def test_power_query_column_access_is_not_a_query_reference():
         ["job_margin", "job_margin_raw"],
     )
     assert info.referenced_queries == ["job_margin_raw"]
+
+
+def test_dax_reference_extraction():
+    refs = extract_references(
+        "DIVIDE([Stock Value], SUMX(Stock, Stock[Quantity] * [Buying Price])) // [Ignored]",
+        measure_names=["Stock Value"],
+        columns_by_table={"Stock": {"Quantity", "Buying Price"}},
+        home_table="Stock",
+    )
+    assert refs.measures == {"Stock Value"}
+    assert refs.columns == {("Stock", "Quantity"), ("Stock", "Buying Price")}
+
+
+def test_tmdl_multiline_measure():
+    t = parse_tmdl_table(
+        "table Sales\n\n\tmeasure 'Margin %' =\n\t\t\tDIVIDE(\n\t\t\t\t[Margin],\n\t\t\t\t[Revenue])\n\t\tformatString: 0%\n\n\tcolumn Amount\n\t\tdataType: decimal\n"
+    )
+    assert t.name == "Sales" and t.measures[0].name == "Margin %"
+    assert "DIVIDE" in t.measures[0].expression and "formatString" not in t.measures[0].expression
+    assert t.columns[0].data_type == "decimal"

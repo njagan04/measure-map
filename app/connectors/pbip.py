@@ -27,25 +27,9 @@ from pathlib import Path
 from typing import Any
 
 from app.connectors.base import (
-    BIConnector,
-    CapabilityError,
-    Column,
-    ConnectorCapabilities,
-    Measure,
-    Page,
-    QueryResult,
     Relationship,
-    Report,
-    SemanticModel,
-    Table,
-    Visual,
-    Workspace,
     make_relationship,
 )
-from app.engine.dax import extract_references
-from app.errors import NotFoundError
-from app.models.graph import CapabilityStatus
-from app.models.snapshot import FilterContext
 
 _NAME = r"'(?:[^']|'')+'|[^\s=]+(?:\s+[^\s=]+)*?"
 _OBJECT = re.compile(
@@ -298,16 +282,6 @@ class FieldRef:
 
 
 @dataclass
-class FilterCondition:
-    """A filter's selection, read from the report: field + operator + values.
-    Operators match FilterContext: in | not_in | > | >= | < | <=."""
-
-    field: FieldRef
-    operator: str
-    values: list[Any]
-
-
-@dataclass
 class VisualDef:
     id: str
     title: str
@@ -315,8 +289,6 @@ class VisualDef:
     measures: list[FieldRef] = field(default_factory=list)  # values (measures or aggregated columns)
     group_by: list[FieldRef] = field(default_factory=list)  # category / rows / axis columns
     filters: list[FieldRef] = field(default_factory=list)  # visual-level filters
-    conditions: list[FilterCondition] = field(default_factory=list)  # what those filters select
-    filter_notes: list[str] = field(default_factory=list)  # filters that can't be applied outside Power BI
     also_uses: list[FieldRef] = field(default_factory=list)  # titles, colour rules, field parameters, sorting...
 
 
@@ -397,104 +369,6 @@ def filter_fields(filters: list, aliases: dict[str, str] | None = None) -> list[
     return out
 
 
-class _Unsupported(ValueError):
-    """A filter whose selection can't be reproduced outside Power BI."""
-
-
-def parse_literal(raw: Any) -> Any:
-    """Power BI query literals: 'text', 12L, 3.5D, 1.2M, true, null, datetime'2024-01-01T00:00:00'."""
-    if not isinstance(raw, str):
-        return raw
-    if raw == "null":
-        return None
-    if raw in ("true", "false"):
-        return raw == "true"
-    if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
-        return raw[1:-1].replace("''", "'")
-    m = re.match(r"^datetime'(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2}))?[^']*'$", raw)
-    if m:
-        return m.group(1) if not m.group(2) or m.group(2) == "00:00:00" else f"{m.group(1)}T{m.group(2)}"
-    m = re.match(r"^(-?\d+)L$", raw)
-    if m:
-        return int(m.group(1))
-    m = re.match(r"^(-?\d+(?:\.\d+)?(?:E[+-]?\d+)?)[DM]$", raw, re.I)
-    if m:
-        return float(m.group(1))
-    return raw
-
-
-def _literal(node: Any) -> Any:
-    if isinstance(node, dict) and "Literal" in node:
-        return parse_literal(node["Literal"].get("Value"))
-    kind = next(iter(node), "expression") if isinstance(node, dict) else "expression"
-    raise _Unsupported("relative date filter" if kind in ("DateSpan", "DateAdd", "Now") else f"{kind} value")
-
-
-def _column(node: dict, aliases: dict[str, str]) -> FieldRef:
-    ref = _field_ref(node, aliases)
-    if ref is None:
-        raise _Unsupported("filter on an expression")
-    if ref.kind == "measure":
-        raise _Unsupported(f"filter on the value of measure [{ref.property}]")
-    if ref.kind == "aggregation":
-        raise _Unsupported(f"filter on an aggregated value ({ref.output_name()})")
-    return ref
-
-
-def _conditions(cond: dict, aliases: dict[str, str]) -> list[FilterCondition]:
-    if "In" in cond:
-        node = cond["In"]
-        if "Table" in node:
-            raise _Unsupported("Top N filter (needs the Power BI engine to rank)")
-        if len(node.get("Expressions", [])) != 1:
-            raise _Unsupported("multi-column filter")
-        ref = _column(node["Expressions"][0], aliases)
-        return [FilterCondition(ref, "in", [_literal(row[0]) for row in node.get("Values", []) if row])]
-    if "Not" in cond:
-        inner = _conditions(cond["Not"].get("Expression", {}), aliases)
-        if len(inner) == 1 and inner[0].operator == "in":
-            return [FilterCondition(inner[0].field, "not_in", inner[0].values)]
-        raise _Unsupported("negated condition")
-    if "Comparison" in cond:
-        node = cond["Comparison"]
-        ref = _column(node.get("Left", {}), aliases)
-        op = _COMPARISONS.get(node.get("ComparisonKind", 0), "=")
-        value = _literal(node.get("Right", {}))
-        return [FilterCondition(ref, "in" if op == "=" else op, [value])]
-    if "And" in cond:
-        return _conditions(cond["And"].get("Left", {}), aliases) + _conditions(cond["And"].get("Right", {}), aliases)
-    if "Or" in cond:
-        parts = _conditions(cond["Or"].get("Left", {}), aliases) + _conditions(cond["Or"].get("Right", {}), aliases)
-        if parts and all(p.operator == "in" and p.field.label() == parts[0].field.label() for p in parts):
-            return [FilterCondition(parts[0].field, "in", [v for p in parts for v in p.values])]
-        raise _Unsupported("OR across different conditions")
-    raise _Unsupported(f"{next(iter(cond), 'unknown')} condition")
-
-
-def filter_conditions(filters: list, aliases: dict[str, str] | None = None) -> tuple[list[FilterCondition], list[str]]:
-    """The selections behind a filter pane (visual, page or report level).
-    Returns the conditions that can be applied to the data, plus a note for
-    each filter that can't (Top N, measure-value, relative date...), so a
-    number pulled from the file is never silently less filtered than the
-    dashboard."""
-    conditions: list[FilterCondition] = []
-    notes: list[str] = []
-    for f in filters or []:
-        body = f.get("filter")
-        if not body or not body.get("Where"):
-            continue  # a field in the filter pane with nothing selected changes nothing
-        local = {**(aliases or {}), **{x.get("Name"): x.get("Entity") for x in body.get("From", []) if x.get("Entity")}}
-        ref = _field_ref(f.get("field") or f.get("expression") or {}, aliases)
-        label = ref.label() if ref else f.get("name", "filter")
-        try:
-            found = [c for w in body["Where"] for c in _conditions(w.get("Condition", {}), local)]
-        except _Unsupported as e:
-            notes.append(f"{label}: {e} — not applied")
-            continue
-        conditions += found
-    return conditions, notes
-
-
 def parse_visual_json(visual_id: str, raw: dict) -> VisualDef:
     visual = raw.get("visual", {})
     title = visual_id
@@ -515,10 +389,7 @@ def parse_visual_json(visual_id: str, raw: dict) -> VisualDef:
                 definition.group_by.append(ref)
     raw_filters = raw.get("filterConfig", {}).get("filters", [])
     definition.filters = filter_fields(raw_filters)
-    definition.conditions, definition.filter_notes = filter_conditions(raw_filters)
     definition.also_uses = other_fields([visual, raw_filters], definition)
-    if definition.title == visual_id and definition.measures:
-        definition.title = ", ".join(m.output_name() for m in definition.measures)
     return definition
 
 
@@ -582,7 +453,7 @@ class PbipProject:
     def visuals(self, report_dir: Path, page_id: str) -> list[VisualDef]:
         pages_dir = report_dir / "definition" / "pages"
         if not pages_dir.exists() or page_id not in {p.name for p in pages_dir.iterdir()}:
-            raise NotFoundError(f"page {page_id} not found")
+            raise ValueError(f"page {page_id} not found")
         visuals_dir = pages_dir / page_id / "visuals"
         out = []
         if not visuals_dir.exists():
@@ -615,138 +486,3 @@ def column_id(table: str, column: str) -> str:
 
 def measure_id(name: str) -> str:
     return f"[{name}]"
-
-
-class PbipConnector(BIConnector):
-    """Offline Power BI connector over a PBIP folder: metadata + lineage,
-    no data values."""
-
-    platform_name = "powerbi"
-
-    def __init__(self, project_dir: Path):
-        self.project = PbipProject(Path(project_dir))
-        self._report_dirs = {self.project.stem(r): r for r in self.project.report_dirs}
-        self._model_dirs = {self.project.stem(m): m for m in self.project.model_dirs}
-
-    def capabilities(self) -> ConnectorCapabilities:
-        return ConnectorCapabilities(
-            metadata_api=CapabilityStatus.NOT_AVAILABLE,
-            execute_query=CapabilityStatus.UNSUPPORTED,
-            pbip_tmdl=CapabilityStatus.CAPABLE,
-            visual_export=CapabilityStatus.CAPABLE,
-            visual_data=CapabilityStatus.UNSUPPORTED,
-            notes=[
-                "Offline PBIP project: full metadata and lineage, but no data values. Reconcile values using "
-                "exported files."
-            ],
-        )
-
-    def get_workspaces(self) -> list[Workspace]:
-        return [Workspace(id="pbip", name=self.project.root.name)]
-
-    def get_reports(self, workspace_id: str) -> list[Report]:
-        out = []
-        for stem, rdir in self._report_dirs.items():
-            model_dir = self.project.model_for_report(rdir)
-            out.append(
-                Report(
-                    id=stem,
-                    name=stem,
-                    workspace_id=workspace_id,
-                    model_id=self.project.stem(model_dir) if model_dir else "",
-                )
-            )
-        return out
-
-    def get_pages(self, report_id: str) -> list[Page]:
-        return [
-            Page(id=pid, report_id=report_id, name=name) for pid, name in self.project.pages(self._report(report_id))
-        ]
-
-    def visual_definitions(self, report_id: str, page_id: str) -> list[VisualDef]:
-        return self.project.visuals(self._report(report_id), page_id)
-
-    def get_visuals(self, report_id: str, page_id: str) -> list[Visual]:
-        return [
-            Visual(
-                id=v.id,
-                report_id=report_id,
-                page_id=page_id,
-                title=v.title,
-                visual_type=v.visual_type,
-                measure_ids=[
-                    measure_id(f.property) if f.kind == "measure" else column_id(f.entity, f.property)
-                    for f in v.measures
-                ]
-                + [column_id(f.entity, f.property) for f in v.group_by],
-            )
-            for v in self.visual_definitions(report_id, page_id)
-        ]
-
-    def get_semantic_model(self, model_id: str) -> SemanticModel:
-        self._model(model_id)
-        return SemanticModel(id=model_id, name=model_id, workspace_id="pbip")
-
-    def _tables(self, model_id: str) -> tuple[list[TmdlTable], list[TmdlRelationship]]:
-        return self.project.model(self._model(model_id))
-
-    def get_tables(self, model_id: str) -> list[Table]:
-        tables, _ = self._tables(model_id)
-        return [Table(id=t.name, model_id=model_id, name=t.name, source_ref=t.source) for t in tables]
-
-    def get_columns(self, model_id: str, table_id: str) -> list[Column]:
-        tables, _ = self._tables(model_id)
-        for t in tables:
-            if t.name == table_id:
-                return [
-                    Column(id=column_id(t.name, c.name), table_id=t.name, name=c.name, data_type=c.data_type)
-                    for c in t.columns
-                ]
-        return []
-
-    def get_measures(self, model_id: str) -> list[Measure]:
-        tables, _ = self._tables(model_id)
-        names = [m.name for t in tables for m in t.measures]
-        columns_by_table = {t.name: {c.name for c in t.columns} for t in tables}
-        out = []
-        for t in tables:
-            for m in t.measures:
-                refs = extract_references(m.expression, names, columns_by_table, home_table=t.name)
-                out.append(
-                    Measure(
-                        id=measure_id(m.name),
-                        model_id=model_id,
-                        name=m.name,
-                        dax_expression=m.expression,
-                        table_id=t.name,
-                        depends_on_measure_ids=sorted(measure_id(n) for n in refs.measures if n != m.name),
-                        depends_on_column_ids=sorted(column_id(tb, c) for tb, c in refs.columns),
-                        dependency_source="parsed",
-                    )
-                )
-        return out
-
-    def get_relationships(self, model_id: str) -> list[Relationship]:
-        _, rels = self._tables(model_id)
-        return [r.to_relationship(model_id) for r in rels]
-
-    def execute_query(self, model_id: str, dax_query: str) -> QueryResult:
-        raise CapabilityError("An offline PBIP project can't run queries — use exported files.")
-
-    def get_visual_data(
-        self, report_id: str, page_id: str, visual_id: str, filters: list[FilterContext]
-    ) -> QueryResult:
-        raise CapabilityError(
-            "An offline PBIP project has no data values. Export the visual's data (… > Export data) and upload it, "
-            "or export the visual's data from Power BI and add that file."
-        )
-
-    def _report(self, report_id: str) -> Path:
-        if report_id not in self._report_dirs:
-            raise KeyError(f"report {report_id} not found in PBIP project")
-        return self._report_dirs[report_id]
-
-    def _model(self, model_id: str) -> Path:
-        if model_id not in self._model_dirs:
-            raise KeyError(f"semantic model {model_id} not found in PBIP project")
-        return self._model_dirs[model_id]

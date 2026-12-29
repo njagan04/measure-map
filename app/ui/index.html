@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Measure Map</title>
+    <link rel="stylesheet" href="app.css" />
+  </head>
+  <body>
+    <header class="ribbon">
+      <button id="open"><svg viewBox="0 0 24 24"><path d="M3 6h6l2 2h10v11H3z" /></svg>Open</button>
+      <button id="refresh" disabled><svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 5v6h-6" /></svg>Refresh</button>
+      <i></i>
+      <button id="export" disabled><svg viewBox="0 0 24 24"><path d="M12 4v11m-4-4 4 4 4-4M5 20h14" /></svg>Export</button>
+      <span id="file"></span>
+    </header>
+    <main id="main">
+      <nav class="rail" aria-label="Views">
+        <button data-view="lineage"><svg viewBox="0 0 24 24"><path d="M3 9h5v6H3zM16 3h5v6h-5zM16 15h5v6h-5zM8 12h4M16 6h-4v12h4" /></svg>Lineage</button>
+        <button data-view="model"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 10h18M10 10v10" /></svg>Model</button>
+        <button data-view="compare"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 7h14M5 7l-3 7h6zM19 7l-3 7h6zM8 21h8" /></svg>Reconcile</button>
+      </nav>
+      <aside id="explorer" class="pane" aria-label="Report and data">
+        <input id="search" type="search" placeholder="Search pages, visuals, measures, columns" aria-label="Search" />
+        <h2>Report</h2>
+        <div id="report" class="tree"></div>
+        <h2>Data</h2>
+        <div id="data" class="tree"></div>
+      </aside>
+      <section id="view"></section>
+      <aside id="details" class="pane" aria-label="Details"></aside>
+    </main>
+    <div id="busy" role="status" hidden></div>
+    <div id="toast" role="alert" hidden></div>
+    <script src="app.js"></script>
+  </body>
+</html>

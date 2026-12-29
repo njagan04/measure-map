@@ -1,11 +1,5 @@
-"""
-Tabular reconciliation contracts: BI visual vs Excel, Excel vs Excel,
-Tableau view vs Power BI visual, period vs period — any two Datasets.
-
-Section 14 (Module 3) asks the product to *investigate* a variance, not
-just report one, so a result carries a variance bridge (how much of the
-difference comes from missing rows vs changed values), the dimension
-members driving it, and ranked hypotheses — not only a diff table.
+"""What comparing two tables takes and gives back: the column pairs, every row's
+result, what drives the difference, and its ranked likely causes.
 """
 
 from __future__ import annotations
@@ -14,9 +8,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from app.models.dataset import DatasetSpec
 from app.models.graph import Confidence, utcnow
-from app.models.investigation import Hypothesis
 
 
 class ColumnPair(BaseModel):
@@ -131,11 +123,20 @@ class ReconciliationSummary(BaseModel):
     right_rows: int = 0
 
 
+class Hypothesis(BaseModel):
+    """A possible cause, scored against the others instead of listed as equally likely."""
+
+    title: str = ""
+    category: str = "general"
+    confidence: Confidence = Confidence.UNKNOWN
+    score: float = 0.0  # 0..1, higher = better supported by the data
+    facts: list[str] = Field(default_factory=list)
+    suggested_action: str = ""
+    affected_amount: float | None = None
+
+
 class DataReconciliation(BaseModel):
-    reconciliation_id: str
     name: str
-    left_dataset_id: str
-    right_dataset_id: str
     left_name: str = "Left"
     right_name: str = "Right"
     config: ReconciliationConfig
@@ -147,8 +148,6 @@ class DataReconciliation(BaseModel):
     rows: list[ResultRow] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     confidence: Confidence = Confidence.VERIFIED
-    definition_id: str | None = None
-    investigation_id: str | None = None
     created_at: str = Field(default_factory=lambda: utcnow().isoformat())
 
     def key_labels(self) -> list[str]:
@@ -156,41 +155,3 @@ class DataReconciliation(BaseModel):
 
     def value_labels(self) -> list[str]:
         return [p.display() for p in self.config.value_columns]
-
-
-class ReconciliationDefinition(BaseModel):
-    """A saved, re-runnable reconciliation (e.g. the month-end check)."""
-
-    definition_id: str
-    name: str
-    description: str = ""
-    left: DatasetSpec
-    right: DatasetSpec
-    config: ReconciliationConfig
-    create_investigation: bool = False
-    run_ids: list[str] = Field(default_factory=list)
-    created_at: str = Field(default_factory=lambda: utcnow().isoformat())
-    updated_at: str = Field(default_factory=lambda: utcnow().isoformat())
-
-
-class RateVolumeLine(BaseModel):
-    key: str
-    value_a: float = 0.0
-    value_b: float = 0.0
-    rate_effect: float = 0.0
-    volume_effect: float = 0.0
-    interaction: float = 0.0
-    new_or_lost: float = 0.0
-    total_change: float = 0.0
-
-
-class RateVolumeResult(BaseModel):
-    total_a: float
-    total_b: float
-    total_change: float
-    rate_effect: float
-    volume_effect: float
-    interaction: float
-    new_or_lost: float
-    lines: list[RateVolumeLine] = Field(default_factory=list)
-    explanation: str = ""

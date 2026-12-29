@@ -23,8 +23,8 @@ import statistics
 from typing import TYPE_CHECKING
 
 from app.engine.values import loose_key, normalize_key
+from app.models.data_reconciliation import Hypothesis
 from app.models.graph import Confidence
-from app.models.investigation import Hypothesis
 
 if TYPE_CHECKING:
     from app.engine.data_reconciliation import SideStats
@@ -65,8 +65,6 @@ def generate(result: DataReconciliation, left: SideStats, right: SideStats) -> l
         if h:
             found.append(h)
     found.sort(key=lambda h: h.score, reverse=True)
-    for i, h in enumerate(found, start=1):
-        h.hypothesis_id = f"H{i:03d}"
     return found
 
 
@@ -96,7 +94,6 @@ class _Context:
 
 def _h(
     title: str,
-    description: str,
     category: str,
     score: float,
     confidence: Confidence,
@@ -105,12 +102,9 @@ def _h(
     amount: float | None = None,
 ) -> Hypothesis:
     return Hypothesis(
-        hypothesis_id="",
         title=title,
-        description=description,
         category=category,
         score=round(max(0.0, min(score, 1.0)), 3),
-        supported=score >= 0.6,
         confidence=confidence,
         facts=facts,
         suggested_action=action,
@@ -122,15 +116,13 @@ def _h(
 def _no_difference(ctx: _Context) -> Hypothesis | None:
     if ctx.result.status != "MATCHED" or not ctx.result.summary.total_keys:
         return None
-    s = ctx.result.summary
     return _h(
         "Sources agree",
-        f"All {s.total_keys} key(s) match within tolerance across every compared value column.",
         "agreement",
         1.0,
         Confidence.VERIFIED,
         [f"{vs.label}: {_money(vs.total_left)} vs {_money(vs.total_right)}" for vs in ctx.result.value_summaries],
-        "No action needed. Save this as a template to re-run it next period.",
+        "No action needed.",
     )
 
 
@@ -161,9 +153,6 @@ def _missing_rows(ctx: _Context) -> Hypothesis | None:
     score = 0.45 + 0.5 * share + (0.1 if scope else 0.0)
     return _h(
         "Rows present in only one source (scope, filter or completeness)",
-        "Part of the difference comes from records that exist on one side but not the other — typically a "
-        "report/visual filter, a different scope (entity, region, period), a late-loaded batch, or an "
-        "unmapped code.",
         "missing_rows",
         score,
         Confidence.VERIFIED if explained_fully else Confidence.INFERRED,
@@ -216,8 +205,6 @@ def _period_cutoff(ctx: _Context) -> Hypothesis | None:
             amount = sum(r.cells[0].difference for r in side_rows)
             return _h(
                 f"Cut-off / refresh timing: latest {label} missing from {other_name}",
-                f"Every row missing from {other_name} belongs to the most recent {label} ({latest}). "
-                f"{other_name} was probably extracted or refreshed before that period's data landed.",
                 "timing",
                 0.55 + 0.4 * ctx.share_of_variance(amount),
                 Confidence.INFERRED,
@@ -303,8 +290,6 @@ def _key_format(ctx: _Context) -> Hypothesis | None:
     amount = sum(l.cells[0].difference + rr.cells[0].difference for l, rr in pairs)
     return _h(
         "Key formatting mismatch (leading zeros, punctuation, spacing)",
-        f"{len(pairs)} key(s) that look unmatched are the same record written differently in each source, so "
-        "they appear as 'missing' on both sides.",
         "key_format",
         0.55 + 0.4 * ratio,
         Confidence.VERIFIED if ratio >= 0.9 else Confidence.INFERRED,
@@ -312,8 +297,7 @@ def _key_format(ctx: _Context) -> Hypothesis | None:
             f"'{ctx.key_text(l)}' ({ctx.result.left_name}) ≈ '{ctx.key_text(rr)}' ({ctx.result.right_name})"
             for l, rr in pairs[:5]
         ],
-        "Standardise the key (e.g. strip leading zeros / punctuation) in the source, or add a rename/cleanup "
-        "transform before comparing.",
+        "Write the key the same way in both files (e.g. strip leading zeros and punctuation), then compare again.",
         amount,
     )
 
@@ -337,14 +321,8 @@ def _scale_factor(ctx: _Context) -> Hypothesis | None:
         return None
     for scale, name in _SCALES.items():
         if abs(median - scale) <= scale * 0.02:
-            side = ctx.result.right_name if scale > 1 else ctx.result.left_name
-            other = ctx.result.left_name if scale > 1 else ctx.result.right_name
-            fix = "scale_left" if scale > 1 else "scale_right"
-            factor = scale if scale > 1 else 1 / scale
             return _h(
                 f"Unit mismatch: one source is in {name}",
-                f"{side} values are consistently ~{factor:,.0f}× {other} values — the same numbers expressed in "
-                "different units.",
                 "units",
                 0.6 + 0.35 * consistent,
                 Confidence.VERIFIED if consistent >= 0.95 else Confidence.INFERRED,
@@ -352,13 +330,11 @@ def _scale_factor(ctx: _Context) -> Hypothesis | None:
                     f"Median ratio {ctx.result.right_name}/{ctx.result.left_name} = {median:,.4f} across {len(ratios)} matched rows "
                     f"({consistent:.0%} within 1%)."
                 ],
-                f"Set {fix} = {factor:g} in the reconciliation config (or fix the display units) and re-run.",
+                "Export or save both sides in the same unit, then compare again.",
                 ctx.total_var,
             )
     return _h(
         f"Consistent factor of {median:.4f} between sources",
-        "Values differ by the same percentage on most rows — typical of a currency conversion, a VAT/tax "
-        "inclusion difference, or an allocation rate applied on one side only.",
         "factor",
         0.5 + 0.35 * consistent,
         Confidence.INFERRED,
@@ -384,7 +360,6 @@ def _sign_flip(ctx: _Context) -> Hypothesis | None:
     amount = sum(r.cells[0].difference for r in flipped)
     return _h(
         "Sign convention differs (credits vs debits)",
-        f"{len(flipped)} mismatched row(s) have the same magnitude with opposite signs.",
         "sign",
         0.45 + 0.5 * ratio,
         Confidence.VERIFIED if ratio >= 0.9 else Confidence.INFERRED,
@@ -429,8 +404,6 @@ def _rounding(ctx: _Context) -> Hypothesis | None:
     fine = max(levels) <= 0
     return _h(
         "Rounding / display precision",
-        f"Every value mismatch ({len(levels)}) is explained by one source rounding to the nearest {unit:g} "
-        "— e.g. a visual formatted without decimals, or ROUND in the Excel formula.",
         "rounding",
         0.8 if fine else 0.55,
         Confidence.VERIFIED if fine else Confidence.INFERRED,
@@ -441,7 +414,7 @@ def _rounding(ctx: _Context) -> Hypothesis | None:
                 for r in ctx.mismatched[:3]
             ],
         ],
-        f"If this precision is acceptable, set tolerance_abs to {max(biggest, 0.01):,.2f} on this value column.",
+        f"If this precision is acceptable, set 'Ignore differences up to' to {max(biggest, 0.01):,.2f}.",
         ctx.primary.bridge.value_differences,
     )
 
@@ -458,8 +431,6 @@ def _reclassification(ctx: _Context) -> Hypothesis | None:
     moved = sum(abs(r.cells[0].difference) for r in ctx.rows if r.status != "MATCH" and id(r) not in explained) / 2
     return _h(
         "Reclassification between categories",
-        "The grand totals agree but individual rows don't — amounts have moved between keys (a mapping or "
-        "hierarchy change, a re-coded account, or a different allocation), rather than being lost.",
         "reclassification",
         0.8,
         Confidence.VERIFIED,
@@ -488,8 +459,6 @@ def _duplicates(ctx: _Context) -> Hypothesis | None:
         facts.append(f"{len(doubled)} mismatched row(s) are exactly double on one side — classic double counting.")
     return _h(
         "Granularity difference or double counting",
-        "One source has several rows per key. That's expected when it is more detailed (it gets summed), but if "
-        "the same transaction appears twice it inflates the total.",
         "duplicates",
         score,
         Confidence.INFERRED,
@@ -511,8 +480,6 @@ def _concentrated(ctx: _Context) -> Hypothesis | None:
         return None
     return _h(
         f"Specific record{'s' if len(top) > 1 else ''} changed",
-        f"{len(top)} key(s) account for {top_share:.0%} of the value differences on matched rows — look at these "
-        "records rather than at the whole pipeline.",
         "specific_records",
         0.5 + 0.3 * top_share * ctx.share_of_variance(sum(r.cells[0].difference for r in top)),
         Confidence.VERIFIED,

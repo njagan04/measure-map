@@ -1,12 +1,4 @@
-"""
-Excel outputs (Section 27, Module 13). These are the artifacts a BI analyst
-or auditor actually takes to a meeting — they have to stand on their own
-as evidence (Section 28: "Excel Interaction With Lineage").
-
-  export_reconciliation       two snapshots of one visual + the case
-  export_data_reconciliation  row-level BI-vs-Excel (or any two datasets)
-                              comparison with bridge, causes and diffs
-"""
+"""Excel files the app writes: a comparison with its likely causes, and a lineage list."""
 
 from __future__ import annotations
 
@@ -17,9 +9,6 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 
 from app.models.data_reconciliation import DataReconciliation
-from app.models.investigation import Investigation
-from app.models.reconciliation import Reconciliation
-from app.models.snapshot import VisualSnapshot
 
 BOLD = Font(bold=True)
 TITLE = Font(bold=True, size=14)
@@ -63,7 +52,7 @@ def _scrub(model):
             return [clean(x) for x in v]
         return v
 
-    return None if model is None else type(model).model_validate(clean(model.model_dump()))
+    return type(model).model_validate(clean(model.model_dump()))
 
 
 def _header(ws: Worksheet, row: int, values: list[str]) -> None:
@@ -79,107 +68,14 @@ def _widths(ws: Worksheet, widths: list[int]) -> None:
         ws.column_dimensions[get_column_letter(i)].width = w
 
 
-def _investigation_sheets(wb: Workbook, investigation: Investigation) -> None:
-    evidence_sheet = wb.create_sheet("Evidence")
-    _header(evidence_sheet, 1, ["Evidence ID", "Kind", "Description", "Confidence", "Source Ref", "Captured At"])
-    for item in investigation.evidence:
-        evidence_sheet.append(
-            [item.evidence_id, item.kind, item.description, item.confidence.value, item.source_ref, item.captured_at]
-        )
-    _widths(evidence_sheet, [18, 20, 90, 20, 18, 28])
-
-    findings_sheet = wb.create_sheet("Findings")
-    _header(findings_sheet, 1, ["Finding ID", "Summary", "Confidence"])
-    for finding in investigation.findings:
-        findings_sheet.append([finding.finding_id, finding.summary, finding.confidence.value])
-    _widths(findings_sheet, [16, 110, 22])
-
-    if investigation.hypotheses:
-        hyp = wb.create_sheet("Hypotheses")
-        _header(
-            hyp,
-            1,
-            [
-                "Rank",
-                "Hypothesis",
-                "Score",
-                "Supported",
-                "Confidence",
-                "Amount",
-                "Supporting facts",
-                "Suggested action",
-            ],
-        )
-        for i, h in enumerate(investigation.hypotheses, start=1):
-            hyp.append(
-                [
-                    i,
-                    h.title or h.description,
-                    h.score,
-                    "yes" if h.supported else ("no" if h.supported is False else "?"),
-                    h.confidence.value,
-                    h.affected_amount,
-                    "\n".join(h.facts),
-                    h.suggested_action,
-                ]
-            )
-            hyp.cell(row=i + 1, column=6).number_format = NUMBER
-        _widths(hyp, [6, 50, 8, 10, 20, 16, 70, 60])
-
-
-def export_reconciliation(
-    investigation: Investigation,
-    reconciliation: Reconciliation,
-    snapshot_a: VisualSnapshot,
-    snapshot_b: VisualSnapshot,
-    output_path: str,
-) -> str:
-    investigation, reconciliation = _scrub(investigation), _scrub(reconciliation)
-    snapshot_a, snapshot_b = _scrub(snapshot_a), _scrub(snapshot_b)
-    wb = Workbook()
-    summary = wb.active
-    summary.title = "Summary"
-    summary["A1"] = "Investigation"
-    summary["A1"].font = BOLD
-    summary["B1"] = investigation.question
-    summary["A2"] = "Investigation ID"
-    summary["B2"] = investigation.investigation_id
-    summary["A3"] = "Confidence"
-    summary["B3"] = investigation.confidence.value
-    summary["A4"] = "Status"
-    summary["B4"] = investigation.status.value
-
-    _header(summary, 6, ["", "Snapshot A", "Snapshot B", "Difference", "Difference %"])
-    v = reconciliation.variance
-    summary.cell(row=7, column=1, value=snapshot_a.visual_title)
-    for col, value in ((2, v.value_a), (3, v.value_b), (4, v.difference)):
-        summary.cell(row=7, column=col, value=value).number_format = NUMBER
-    summary.cell(row=7, column=5, value=(f"{v.difference_pct:.2f}%" if v.difference_pct is not None else "n/a"))
-
-    summary.cell(row=9, column=1, value="Context A").font = BOLD
-    summary.cell(row=9, column=2, value=snapshot_a.context_fingerprint() or "(none)")
-    summary.cell(row=10, column=1, value="Context B").font = BOLD
-    summary.cell(row=10, column=2, value=snapshot_b.context_fingerprint() or "(none)")
-    summary.cell(row=11, column=1, value="Context differences").font = BOLD
-    summary.cell(row=11, column=2, value="; ".join(reconciliation.context_diff) or "none")
-    _widths(summary, [26, 26, 26, 26, 26])
-
-    _investigation_sheets(wb, investigation)
-    _save(wb, output_path)
-    return output_path
-
-
-def export_data_reconciliation(
-    rec: DataReconciliation, output_path: str, investigation: Investigation | None = None
-) -> str:
-    rec, investigation = _scrub(rec), _scrub(investigation)
+def export_data_reconciliation(rec: DataReconciliation, output_path: str) -> None:
+    rec = _scrub(rec)
     wb = Workbook()
     ws = wb.active
     ws.title = "Summary"
     ws["A1"] = rec.name
     ws["A1"].font = TITLE
     meta = [
-        ("Reconciliation ID", rec.reconciliation_id),
         ("Run at (UTC)", rec.created_at),
         ("Left", rec.left_name),
         ("Right", rec.right_name),
@@ -309,7 +205,20 @@ def export_data_reconciliation(
             mapping.append([f"Filter ({side})", col, ", ".join(map(str, vals)), None, None])
     _widths(mapping, [16, 34, 34, 16, 16])
 
-    if investigation is not None:
-        _investigation_sheets(wb, investigation)
     _save(wb, output_path)
-    return output_path
+
+
+def export_rows(title: str, headers: list[str], rows: list[list], output_path: str) -> None:
+    """One sheet with a heading and a filter, for the lineage list."""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Lineage"
+    ws["A1"] = ILLEGAL_CHARACTERS_RE.sub("", title)
+    ws["A1"].font = TITLE
+    _header(ws, 3, headers)
+    for row in rows:
+        ws.append([ILLEGAL_CHARACTERS_RE.sub("", str(v)) for v in row])
+    ws.freeze_panes = "A4"
+    ws.auto_filter.ref = f"A3:{get_column_letter(len(headers))}{len(rows) + 3}"
+    _widths(ws, [20, 14, 45, 35, 80])
+    _save(wb, output_path)

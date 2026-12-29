@@ -8,11 +8,6 @@ reviewed picture a BI developer or analyst can read.
   health check  broken references, unused measures/columns, auto date
                 tables, relationship risks, disconnected tables, hard-coded
                 values, complexity — each with the objects involved
-
-Works from any connector (PBIX/PBIT/PBIP file): it
-reads the connector's model lists plus the synced lineage graph. File-only
-extras (row counts, hidden pages, unresolved DAX refs) are used when the
-connector provides them.
 """
 
 from __future__ import annotations
@@ -21,7 +16,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
-from app.connectors.base import BIConnector
+from app.connectors.model_file import LoadedModel
 from app.engine.dax_explain import category, explain
 from app.engine.graph_store import GraphStore
 from app.models.graph import DATA_FLOW_EDGES, EdgeType, NodeType
@@ -34,14 +29,13 @@ def _dependents(graph: GraphStore, node_id: str) -> set[str]:
     return {e.source_id for e, _ in graph.downstream(node_id, max_depth=12, edge_types=DATA_FLOW_EDGES)}
 
 
-def build_overview(connector: BIConnector, graph: GraphStore, model_id: str, name: str) -> dict[str, Any]:
-    loaded = getattr(connector, "model", None) if hasattr(connector, "path") else None
-    tables = connector.get_tables(model_id)
-    columns = {t.id: connector.get_columns(model_id, t.id) for t in tables}
-    measures = connector.get_measures(model_id)
-    relationships = connector.get_relationships(model_id)
-    row_counts: dict[str, int] = getattr(loaded, "row_counts", {}) or {}
-    unresolved: dict[str, list[str]] = getattr(loaded, "unresolved", {}) or {}
+def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
+    tables = loaded.tables
+    columns = {t.id: loaded.columns.get(t.id, []) for t in tables}
+    measures = loaded.measures
+    relationships = loaded.relationships
+    row_counts: dict[str, int] = loaded.row_counts
+    unresolved: dict[str, list[str]] = loaded.unresolved
 
     nodes = {n.id: n for n in graph.all_nodes()}
     visuals = [n for n in nodes.values() if n.type == NodeType.VISUAL]
@@ -179,7 +173,7 @@ def build_overview(connector: BIConnector, graph: GraphStore, model_id: str, nam
                 "broken": broken,
             }
         )
-    loaded_pages = getattr(loaded, "pages", []) or []
+    loaded_pages = loaded.pages
     order = [p.id for p in loaded_pages]
     extra = {p.id: p for p in loaded_pages}
     page_list = sorted(page_rows.values(), key=lambda p: order.index(p["id"]) if p["id"] in order else len(order))
@@ -240,9 +234,9 @@ def build_overview(connector: BIConnector, graph: GraphStore, model_id: str, nam
     for t in tables:
         kinds[t.kind] += 1
     return {
-        "name": name,
-        "format": getattr(loaded, "file_format", None),
-        "warnings": getattr(loaded, "warnings", []) or [],
+        "name": loaded.name,
+        "format": loaded.file_format,
+        "warnings": loaded.warnings,
         "counts": {
             "pages": len(page_list),
             "visuals": len(visuals),
