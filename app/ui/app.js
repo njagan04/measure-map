@@ -149,9 +149,9 @@ function queryOf({ id, opens }) {
 }
 /** Shows the query of one field, or of everything on screen: open for what a visual shows, unless that is a long list. */
 function showQuery(one) {
-  const list = one ? [one] : queries, few = queries.filter((q) => q.main).length <= 4;
+  const list = one ? [one] : queries, few = queries.length <= 4;
   $("formula").replaceChildren(...(list.length ? list.map((q) =>
-    h("details", { open: !!one || (few && !!q.main) }, h("summary", { title: q.name }, icon(q.type), h("b", {}, q.name)), queryOf(q)))
+    h("details", { open: !!one || few }, h("summary", { title: q.name }, icon(q.type), h("b", {}, q.name)), queryOf(q)))
     : [h("p", { class: "soft" }, "Click a visual, measure, column or table to see its query here.")]));
   $("query").scrollTop = 0;
 }
@@ -417,24 +417,19 @@ function renderVisual() {
   const summed = new Map([...own.values()].map((o) => [o.opens, o.id]));
   const edges = focus.edges.flatMap((e) => (e.to === v.id && !e.filter && summed.has(e.from) ? [{ ...e, to: summed.get(e.from) }, { ...e, from: summed.get(e.from) }] : [e]));
   const tag = (n) => (n.opens ? null : !direct.has(n.id) ? (level.get(n.id) === 1 ? "indirect" : null) : shown.has(n.id) ? null : direct.get(n.id).filter ? `${v.filter_from[n.id] || "visual"} filter` : "title or format");
-  const count = (type) => [...direct.keys()].filter((id) => (info.get(id)?.type ?? "MISSING") === type).length;
-  const gone = count("MISSING"), [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], room = Math.max(300, Math.min(540, $("view").clientWidth - 76 - lanes.size * 220));
+  const gone = [...direct.keys()].filter((id) => !info.has(id)).length, [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], room = Math.max(300, Math.min(540, $("view").clientWidth - 76 - lanes.size * 220));
   const scale = Math.min(room / w, 420 / height, 1.7);
   const stage = h("div", { class: "stage", "data-node": v.id, css: { width: `${w * scale}px`, height: `${height * scale}px` } }, visualBox({ ...v, box: [0, 0, w, height] }, { css: null }));
   stage.firstChild.style.transform = `scale(${scale})`;
   const board = h("div", { class: "board" },
     [...lanes.keys()].sort((a, b) => (b || 99) - (a || 99)).map((l) => laneEl(l > 1 ? "Measures behind them" : l ? "Measures" : "Tables and columns", lanes.get(l), tag)),
-    h("div", { class: "right" }, stage, h("div", { class: "facts" },
-      h("p", {}, `Uses ${plural(count("MEASURE"), "measure")} and ${plural(count("COLUMN"), "column")}.`),
-      own.size > 0 && h("p", {}, "It adds up a column itself, without a written measure. The Query pane shows the DAX that does the same."),
-      gone > 0 && h("p", { class: "bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`),
-      [...direct.values()].some((e) => e.filter) && h("p", {}, h("span", { class: "dotted" }), "Dotted line: the field is in the Filters pane. It can limit the data, but it is not part of the calculation."),
-      h("p", { class: "soft" }, "Click a field to see only that one here. The Data list on the right shows everywhere it is used."))));
+    h("div", { class: "right" }, stage,
+      gone > 0 && h("p", { class: "facts bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`)));
   $("view").replaceChildren(h("div", { class: "sheet" }, header(v.title, `Visual on ${v.page.name}`, "Built from  →"), board));
   wires(board, edges);
-  const measures = focus.nodes.filter((n) => n.type === "MEASURE").map((n) => ({ ...n, main: shown.has(n.id) }));
-  queries = [...own.values()].map((o) => ({ ...o, main: true })).concat(measures.sort((a, b) => b.main - a.main));
-  if (!queries.length) queries = v.shows.filter((id) => info.has(id)).map((id) => ({ ...info.get(id), main: true })); // a slicer, for example
+  // only what the visual shows itself; a measure behind it is one click away
+  queries = [...own.values(), ...v.shows.filter((id) => info.get(id)?.type === "MEASURE").map((id) => info.get(id))];
+  if (!queries.length) queries = v.shows.filter((id) => info.has(id)).map((id) => info.get(id)); // a slicer, for example
   showQuery();
 }
 
@@ -488,7 +483,7 @@ function renderField() {
   $("view").replaceChildren(h("div", { class: "sheet" }, header(x.name, x.type === "TABLE" ? "Table" : `${x.type === "MEASURE" ? "Measure" : "Column"} in ${info.get(x.table)?.name}`, users.size ? "Click a visual to open it" : ""), board));
   const home = (id) => (own.has(id) ? x.id : id); // a table's columns are the table itself here
   wires(board, focus.edges.map((e) => ({ ...e, from: home(e.from), to: home(e.to), real: e })));
-  queries = [{ ...x, main: true }];
+  queries = [x];
   showQuery();
 }
 

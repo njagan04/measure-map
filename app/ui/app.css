@@ -108,7 +108,6 @@ input, select { width: 100%; padding: 6px 8px; border: 1px solid #c8c6c4; border
 .tool:hover:enabled { background: var(--back); }
 .board { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; gap: 25px; padding: 8px 18px 24px; align-items: flex-start; }
 .lines { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; } /* no size: lines never make the board scroll */
-.dotted { display: inline-block; width: 26px; margin-right: 7px; border-top: 2px dashed #a19f9d; vertical-align: middle; }
 .lane { flex: 1 1 180px; min-width: 150px; max-width: 280px; display: flex; flex-direction: column; gap: 12px; }
 .lane h3 { margin: 4px 0 0; }
 .card { position: relative; background: #fff; border: 1px solid #d2d0ce; border-radius: 4px; box-shadow: 0 1px 3px #0000000d; overflow: hidden; }
@@ -139,7 +138,6 @@ input, select { width: 100%; padding: 6px 8px; border: 1px solid #c8c6c4; border
 .stage { position: relative; margin: 0 auto; border-radius: 5px; box-shadow: 0 0 0 2px #118dff, 0 10px 28px #0002; background: #fff; overflow: hidden; }
 .stage .visual { transform-origin: 0 0; border-color: transparent; }
 .facts { background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; }
-.facts p { margin: 6px 0; }
 .fact-head { display: flex; gap: 7px; align-items: baseline; margin-bottom: 6px; overflow-wrap: anywhere; }
 pre { background: #faf9f8; border: 1px solid #edebe9; padding: 8px; margin: 6px 0; font: 12px Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
 .go { background: var(--accent); padding: 8px 16px; border-radius: 3px; font-weight: 600; }
