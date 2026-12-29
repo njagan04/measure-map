@@ -152,23 +152,23 @@ const slice = (a, b, hue, hole) => {
 const round = (v, hole) => h("svg", { class: "chart", viewBox: "0 0 100 100" }, [0, 0.42, 0.7, 0.88].map((a, i, all) => slice(a, all[i + 1] ?? 0.999, v.look.series?.[i]?.[2] || HUES[i], hole)));
 const scaled = (box, ...kids) => h("svg", { class: "chart", viewBox: box, preserveAspectRatio: "none" }, kids);
 
-/** A slicer as it is set up: a dropdown, a list, buttons, or a range; with the value it was saved with. `dates` says whether its field is a date or a number. */
+/** A slicer as it is set up: a dropdown, a list, buttons, or a range. Its value is a bar, as on a card; the value it was saved with is in the tooltip. `dates` says whether its field is a date or a number. */
 function slicer(v, dates) {
   const k = v.look, s = k.slicer || {}, size = (s.item_size || 10) * PX, name = s.text || v.parts.map((p) => p.name).join(", "), t = v.kind.toLowerCase();
   const mode = t.includes("advanced") ? "Buttons" : t.includes("text") ? "Text" : t.includes("list") ? "Basic" : k.mode || (dates ? "Between" : "Basic"); // the default isn't in the file
-  const space = `${(s.item_space ?? 4) * PX}px`, item = { "font-size": `${size}px`, color: s.item_colour, background: s.item_back_colour, "border-color": s.line_colour, "padding-top": space, "padding-bottom": space };
-  const bar = (width) => h("i", { css: { width, height: `${size * 0.55}px` } }), field = (text, width) => h("span", { class: "s-field", css: { ...item, width } }, text || bar("60%"));
+  const space = `${(s.item_space ?? 4) * PX}px`, item = { "font-size": `${size}px`, color: s.item_colour, background: s.item_back_colour, "border-color": s.line_colour && `color-mix(in srgb, ${s.line_colour} 25%, transparent)`, "padding-top": space, "padding-bottom": space };
+  const bar = (width) => h("i", { css: { width, height: `${size * 0.72}px`, background: s.item_colour } }), field = (width, inner = "60%") => h("span", { class: "s-field", css: { ...item, width } }, bar(inner));
   const roll = dice(v.id), rows = Array.from({ length: 24 }, () => `${35 + roll() * 40}%`);
-  const chosen = s.chosen && s.chosen !== "Multiple selections" ? s.chosen : null, one = s.one || s.single;
-  const row = (content, on) => h("div", { class: on ? "on" : "", css: { "margin-bottom": space } }, h("i", { class: one ? "dot" : "tick", css: { width: `${size}px`, height: `${size}px` } }), content);
+  const on = !!s.chosen, one = s.one || s.single;
+  const row = (content, picked) => h("div", { class: picked ? "on" : "", css: { "margin-bottom": space } }, h("i", { class: one ? "dot" : "tick", css: { width: `${size}px`, height: `${size}px` } }), content);
   return h("div", { class: "s-slicer" },
     k.header !== false && h("span", { class: "s-name", css: { "font-size": `${(s.size || 10) * PX}px`, color: s.colour, background: s.back_colour, "font-weight": s.bold ? 600 : 400 } }, name),
-    mode === "Dropdown" ? h("div", { class: "s-drop", css: item }, s.chosen ? h("span", {}, s.chosen) : s.one ? bar("45%") : "All") :
-    mode === "Text" ? field(s.chosen, "100%") :
-    mode === "Buttons" || (mode === "Basic" && s.across) ? h("div", { class: "s-tiles" }, [chosen, ...rows.slice(0, 5)].filter(Boolean).map((r, i) => h("div", { class: chosen && !i ? "on" : "", css: item }, chosen && !i ? chosen : bar(r)))) :
-    mode === "Basic" ? h("div", { class: "s-list", css: { "font-size": `${size}px`, color: s.item_colour, background: s.item_back_colour } }, s.all && !one && row("Select all"), chosen && row(chosen, true), rows.map((r) => row(bar(r)))) :
-    /relative/i.test(mode) ? h("div", { class: "s-range" }, field("Last", "30%"), field(null, "20%"), field(null, "40%")) :
-    h("div", { class: "s-range" }, mode !== "Before" && field(s.start), mode !== "After" && mode !== "Single" && field(s.end), h("hr")));
+    mode === "Dropdown" ? h("div", { class: "s-drop", css: item }, bar(`${30 + roll() * 20}%`)) :
+    mode === "Text" ? field("100%") :
+    mode === "Buttons" || (mode === "Basic" && s.across) ? h("div", { class: "s-tiles" }, rows.slice(0, 6).map((r, i) => h("div", { class: on && !i ? "on" : "", css: item }, bar(r)))) :
+    mode === "Basic" ? h("div", { class: "s-list", css: { "font-size": `${size}px`, color: s.item_colour, background: s.item_back_colour } }, rows.map((r, i) => row(bar(r), on && !i))) :
+    /relative/i.test(mode) ? h("div", { class: "s-range" }, field("30%"), field("20%"), field("40%")) :
+    h("div", { class: "s-range" }, mode !== "Before" && field(), mode !== "After" && mode !== "Single" && field(), h("hr")));
 }
 function card(v) {
   const k = v.look, size = (k.size || (v.parts.length > 1 ? 14 : 27)) * PX;
@@ -199,11 +199,19 @@ const ICONS = { back: "←", leftArrow: "←", rightArrow: "→", information: "
 /** Shapes, text boxes, buttons and pictures around the visuals. `image` puts one of the report's images on an element. */
 function decoration(d, image) {
   const [x, y, w, height] = d.box, k = d.look;
+  if (k.shape === "line") { // a divider, not a box
+    const flat = w >= height, thick = Math.max((k.line_width ?? 1) * PX, 0.7);
+    return h("div", { class: "deco", css: { left: `${x + (flat ? 0 : w / 2)}px`, top: `${y + (flat ? height / 2 : 0)}px`, width: `${flat ? w : thick}px`, height: `${flat ? thick : height}px`, padding: 0, "z-index": d.z, background: k.line || k.fill || SOFT } });
+  }
+  if (k.lines) return h("div", { class: "deco d-text", css: { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${height}px`, "z-index": d.z, background: k.back_colour } }, k.lines.map((l) =>
+    h("p", { css: { "text-align": l.align } }, l.runs.map((r) => h("span", { css: { color: r.colour, "font-size": r.size || `${10 * PX}px`, "font-weight": r.bold && 700, "font-style": r.italic && "italic" } }, r.text)))));
   const el = h("div", { class: `deco ${d.type === "image" ? "d-image" : ""}`, css: {
     left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${height}px`, "z-index": d.z,
     background: k.fill || k.back_colour, color: k.colour, "font-size": k.size && `${(k.size * 4) / 3}px`,
     border: k.line && `${Math.max(k.line_width ?? 1, 0.5)}px solid ${k.line}`,
     "border-radius": /oval|ellipse/i.test(k.shape) ? "50%" : /pill/i.test(k.shape) ? "999px" : /round/i.test(k.shape) ? "10px" : null,
+    "font-weight": k.bold && 600, "font-style": k.italic && "italic",
+    "white-space": d.type !== "textbox" && height < (k.size || 10) * PX * 2.6 && "nowrap", // room for one line only
     "justify-content": { left: "flex-start", right: "flex-end" }[k.align] || (d.type === "textbox" ? "flex-start" : "center"),
   } }, h("span", {}, k.text ?? (d.text || ICONS[k.icon])));
   if (k.image) image(el, k.image);

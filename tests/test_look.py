@@ -116,3 +116,16 @@ def test_a_slicer_keeps_the_value_it_was_saved_with():
     assert chosen("'''Date''[Month]'", Annotations=shown) == "By month"  # a field parameter
     for odd in (None, "x", {"filter": {"Where": "x"}}, {"Where": [None]}):
         look_of({"general": [{"properties": {"filter": odd}}]}, {})  # a damaged file must not stop the reader
+
+
+def test_a_text_box_keeps_the_look_of_each_piece():
+    white = {"value": "Overview", "textStyle": {"fontWeight": "bold", "fontSize": "18pt", "color": "#ffffff"}}
+    odd = {"value": "x", "textStyle": {"fontSize": "1pt;}", "color": "url(x)"}}
+    paragraphs = [{"textRuns": [white], "horizontalTextAlignment": "center"}, {"textRuns": [odd, None]}, "x"]
+    look = css_look(look_of({"general": [{"properties": {"paragraphs": paragraphs}}]}, {}), [])
+    first, second, third = look["lines"]
+    assert first == {
+        "align": "center",
+        "runs": [{"text": "Overview", "colour": "#ffffff", "size": "18pt", "bold": True}],
+    }
+    assert second == {"runs": [{"text": "x"}, {"text": ""}]} and third == {"runs": []}

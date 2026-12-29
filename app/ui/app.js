@@ -232,7 +232,7 @@ function renderPage() {
   area.replaceChildren(
     paper(page, scale, (v) => {
       const start = (e) => go(v.id, e.currentTarget);
-      const props = { class: "live", role: "button", tabindex: 0, title: `${v.title}\nClick to see what it uses`, "aria-label": `${v.title}, see what it uses`, onclick: start, onkeydown: (e) => { if (e.key === "Enter") start(e); } };
+      const props = { class: "live", role: "button", tabindex: 0, title: `${v.title}${v.look.slicer?.chosen ? `\nSaved as: ${v.look.slicer.chosen}` : ""}\nClick to see what it uses`, "aria-label": `${v.title}, see what it uses`, onclick: start, onkeydown: (e) => { if (e.key === "Enter") start(e); } };
       return visualBox(v, props);
     }, true),
     h("p", { class: "soft" }, "Click a visual to see what it uses. Grey bars stand for values, which are not read."));
