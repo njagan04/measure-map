@@ -2,8 +2,8 @@
 Model understanding: turn a semantic model + report into a documented,
 reviewed picture a BI developer or analyst can read.
 
-  overview      counts, data sources, tables, measures (with plain-English
-                explanations and where they're used), relationships, pages
+  overview      counts, data sources, tables, measures (with their
+                formulas and where they're used), relationships, pages
                 and visuals
   health check  broken references, unused measures/columns, auto date
                 tables, relationship risks, disconnected tables, hard-coded
@@ -18,7 +18,6 @@ from typing import Any
 
 from app.connectors.look import css_look
 from app.connectors.model_file import LoadedModel
-from app.engine.dax_explain import category, explain
 from app.engine.graph_store import GraphStore
 from app.models.graph import DATA_FLOW_EDGES, EdgeType, NodeType
 
@@ -61,8 +60,6 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
                 "folder": m.display_folder,
                 "description": m.description,
                 "expression": m.dax_expression,
-                "explanation": explain(m.dax_expression),
-                "category": category(m.dax_expression),
                 "depends_on_measures": names(m.depends_on_measure_ids),
                 "depends_on_columns": m.depends_on_column_ids,
                 "depends_on_tables": m.depends_on_table_ids,
@@ -91,7 +88,6 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
                     "calculated": bool(c.expression),
                     "expression": c.expression,
                     "used": used,
-                    "explanation": explain(c.expression) if c.expression else None,
                 }
             )
             if not used and t.kind not in ("auto_date", "parameter", "measures"):

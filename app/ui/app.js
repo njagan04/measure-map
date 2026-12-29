@@ -142,7 +142,7 @@ function renderData() {
 function queryOf({ id, opens }) {
   const x = info.get(opens || id), table = info.get(x?.table);
   if (!x) return h("p", { class: "bad" }, "The report uses this field, but the model doesn't have it.");
-  const own = x.expression && [h("h3", {}, language(x)), code(x.expression.trim()), x.explanation && h("p", { class: "soft" }, x.explanation)];
+  const own = x.expression && [h("h3", {}, language(x)), code(x.expression.trim())];
   const from = x.type === "COLUMN" && !own && table?.expression && [h("p", { class: "soft" }, `Comes with the table ${table.name}:`), h("h3", {}, language(table)), code(table.expression.trim())];
   if (opens) return [h("h3", {}, "DAX"), code(id), h("p", { class: "soft" }, "No written measure: the visual adds up this column itself."), own || from];
   return own || from || h("p", { class: "soft" }, "The file has no query for this.");
