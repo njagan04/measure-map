@@ -113,6 +113,8 @@ input, select { width: 100%; padding: 6px 8px; border: 1px solid #c8c6c4; border
 /* every column is centred; one that is too tall scrolls while the others stay where they are */
 .lane, .right { position: sticky; top: 8px; min-height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 24px; } /* the gaps are where lines pass */
 .lane > *, .right > * { flex: none; }
+.lane, .right { pointer-events: none; } /* they are as tall as the board: a line between two cards stays clickable */
+.lane > *, .right > * { pointer-events: auto; }
 .lane h3 { margin: 0 0 -14px; }
 .card { position: relative; background: #fff; border: 1px solid #d2d0ce; border-radius: 4px; box-shadow: 0 1px 3px #0000000d; overflow: hidden; }
 .head { display: flex; gap: 7px; align-items: baseline; width: 100%; padding: 7px 9px; font-weight: 600; background: #f3f2f1; }
@@ -144,6 +146,7 @@ input, select { width: 100%; padding: 6px 8px; border: 1px solid #c8c6c4; border
 .pop button:hover { color: #0f6cbd; text-decoration: underline; }
 
 .right { width: min-content; right: 0; }
+.right > div { align-self: center; }
 .right p { margin: 0; }
 .wide .right { background: #faf9f8; box-shadow: 0 0 0 24px #faf9f8; clip-path: inset(-24px -24px -24px -3px); }
 .stage { flex: none; position: relative; margin: 0 auto; border-radius: 5px; box-shadow: 0 0 0 2px #118dff, 0 10px 28px #0002; background: #fff; overflow: hidden; }
@@ -161,8 +164,6 @@ pre { background: #faf9f8; border: 1px solid #edebe9; padding: 8px; margin: 6px 
 .self { flex: 1 1 200px; max-width: 340px; }
 .away { display: none !important; }
 .alone { background: #fdf0b4 !important; box-shadow: inset 3px 0 0 var(--accent); }
-.only-bar { display: flex; align-items: center; gap: 10px; padding: 7px 18px; background: #fffbea; border-bottom: 1px solid var(--line); }
-.only-bar span { margin-right: auto; overflow-wrap: anywhere; }
 .c-note { color: #008000; }
 .c-text { color: #a31515; }
 .c-field { color: #001080; }

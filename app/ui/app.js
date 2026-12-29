@@ -432,7 +432,7 @@ function wires(board, edges) {
   board.addEventListener("click", (e) => {
     const el = e.target.closest("[data-alone]");
     if (el) only(el.classList.contains("alone") ? null : el);
-    else if (!e.target.closest("button, .pop")) mark(null);
+    else if (!e.target.closest("button, .pop")) kept && !line ? only(null) : mark(null); // a click beside everything undoes the last one
   });
   if (board.querySelector(".stage")) board.scrollLeft = board.scrollWidth; // too many columns: start at the measures next to the visual
   paint();
@@ -440,7 +440,6 @@ function wires(board, edges) {
   function only(el) {
     mark(null);
     board.querySelectorAll(".away, .alone").forEach((x) => x.classList.remove("away", "alone"));
-    board.parentElement.querySelector(".only-bar")?.remove();
     kept = null;
     board.classList.toggle("only", !!el);
     if (!el) { showQuery(); return paint(); }
@@ -452,9 +451,6 @@ function wires(board, edges) {
     el.classList.add("alone");
     const name = el.querySelector("span:not(.icon)").textContent, node = el.dataset.node;
     showQuery({ id: node, name, type: node === x?.id ? x.type : x ? "MEASURE" : "MISSING", opens: x && node !== x.id && x.id });
-    board.before(h("div", { class: "only-bar", role: "status" }, h("span", {}, "Showing only ", h("b", {}, name)),
-      h("button", { class: "tool", onclick: () => only(null) }, "Show everything"),
-      x && h("button", { class: "tool", onclick: () => go(x.id) }, "Everywhere it is used →")));
     board.scrollTop = 0;
     board.scrollLeft = board.querySelector(".stage") ? board.scrollWidth : 0;
     paint();
@@ -492,11 +488,12 @@ function renderVisual() {
   const tag = (n) => (n.opens ? null : !direct.has(n.id) ? (level.get(n.id) === 1 ? "indirect" : null) : shown.has(n.id) ? null : direct.get(n.id).filter ? `${v.filter_from[n.id] || "visual"} filter` : "title or format");
   const gone = [...direct.keys()].filter((id) => !info.has(id)).length, [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], room = Math.max(300, Math.min(540, $("view").clientWidth - 76 - lanes.size * 220));
   const scale = Math.min(room / w, 420 / height, 1.7);
-  const stage = h("div", { class: "stage", "data-node": v.id, css: { width: `${w * scale}px`, height: `${height * scale}px` } }, visualBox({ ...v, box: [0, 0, w, height] }, { css: null }));
+  const stage = h("div", { class: "stage", css: { width: `${w * scale}px`, height: `${height * scale}px` } }, visualBox({ ...v, box: [0, 0, w, height] }, { css: null }));
   stage.firstChild.style.transform = `scale(${scale})`;
   const board = h("div", { class: "board" },
     [...lanes.keys()].sort((a, b) => (b || 99) - (a || 99)).map((l) => laneEl(l > 1 ? "Measures behind them" : l ? "Measures" : "Tables and columns", lanes.get(l), tag)),
-    h("div", { class: "right" }, stage,
+    h("div", { class: "right" }, h("div", { "data-node": v.id }, stage), // the lines aim at this box: it stays put while the visual flies in
+     
       gone > 0 && h("p", { class: "facts bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`)));
   $("view").replaceChildren(h("div", { class: "sheet" }, header(v.title, `Visual on ${v.page.name}`, "Built from  →"), board));
   wires(board, edges);
@@ -681,7 +678,7 @@ document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => {
 addEventListener("keydown", (e) => {
   if (e.ctrlKey && e.key === "o") { e.preventDefault(); openWith("open"); }
   if (e.key === "Escape" && view === "report" && focus) { // one step at a time: the note on a line, the clicked field, then the page before
-    const opened = document.querySelector(".pop") ? document.querySelector(".board") : document.querySelector(".only-bar button");
+    const opened = document.querySelector(".pop") ? document.querySelector(".board") : document.querySelector(".alone");
     if (opened) opened.click();
     else goBack();
   }
