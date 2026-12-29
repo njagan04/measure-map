@@ -39,8 +39,10 @@ from app.connectors.pbip import (
     PbipProject,
     VisualDef,
     _field_ref,
+    add_part,
     column_id,
     filter_fields,
+    hidden_items,
     measure_id,
     other_fields,
     page_boxes,
@@ -333,6 +335,16 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
                 continue
             configs[config.get("name") or f"{page.id}-{i}"] = (config, vc)
         boxes = page_boxes({n: (vc, config.get("parentGroupName")) for n, (config, vc) in configs.items()})
+        hidden = hidden_items(
+            {
+                n: (
+                    (config.get("singleVisual") or {}).get("display", {}).get("mode") == "hidden"
+                    or (config.get("singleVisualGroup") or {}).get("isHidden") is True,
+                    config.get("parentGroupName"),
+                )
+                for n, (config, vc) in configs.items()
+            }
+        )
         for name, box in boxes.items():
             config, vc = configs[name]
             single = config.get("singleVisual")
@@ -343,11 +355,19 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
             visual = VisualDef(
                 id=name, title="", visual_type=single.get("visualType", "unknown"), box=box, text=text_of(single)
             )
+            visual.hidden = name in hidden
+            wells = {
+                p.get("queryRef"): role
+                for role, projections in (single.get("projections") or {}).items()
+                for p in projections
+            }
             for select in query.get("Select", []):
                 ref = _field_ref(select, aliases)
                 if ref is None:
                     continue
                 (visual.measures if ref.kind in ("measure", "aggregation") else visual.group_by).append(ref)
+                named = (single.get("columnProperties") or {}).get(select.get("Name")) or {}
+                add_part(visual, wells.get(select.get("Name"), ""), ref, select.get("Name"), named.get("displayName"))
             visual.filters = filters_of(vc)
             visual.also_uses = other_fields(single, visual, aliases)
             visual.title = _legacy_title(single) or ""
@@ -370,6 +390,11 @@ _VISUAL_NAMES = {
 }
 
 
+def _and(names: list[str]) -> str:
+    names = list(dict.fromkeys(names))
+    return " and ".join([", ".join(names[:-1]), names[-1]]) if len(names) > 1 else names[0]
+
+
 def _finish_titles(pages: list[LoadedPage]) -> None:
     """A visual without a title is named by its kind and first fields."""
     for page in pages:
@@ -380,7 +405,14 @@ def _finish_titles(pages: list[LoadedPage]) -> None:
                 kind = (
                     _VISUAL_NAMES.get(v.visual_type) or re.sub(r"(?<=[a-z])(?=[A-Z])", " ", v.visual_type).capitalize()
                 )
-                v.title = f"{kind}: {', '.join(fields[:3])}{more}" if fields else kind
+                values = [p["name"] for p in v.parts if p["measure"]]
+                across = [p["name"] for p in v.parts if not p["measure"]]
+                if (
+                    re.search("chart|waterfall", v.visual_type, re.I) and values and across
+                ):  # as Power BI titles a chart
+                    v.title = f"{_and(values)} by {_and(across)}"
+                else:
+                    v.title = f"{kind}: {', '.join(fields[:3])}{more}" if fields else kind
 
 
 def _report_from_zip(z: zipfile.ZipFile, warnings: list[str]) -> tuple[list[LoadedPage], list[FieldRef]]:

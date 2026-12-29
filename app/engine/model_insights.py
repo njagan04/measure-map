@@ -184,6 +184,9 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
             shown = lp.visuals[spots[v["id"]]]
             v["box"] = shown.box
             v["z"] = shown.z
+            v["hidden"] = shown.hidden
+            v["parts"] = shown.parts
+            v["sort"] = shown.sort
             v["look"] = css_look(shown.look, loaded.theme)
             v["shows"] = list(dict.fromkeys(f.label() for f in shown.group_by + shown.measures))
         page["hidden"] = lp.hidden
@@ -192,7 +195,7 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
         page["decorations"] = [
             {"type": d.visual_type, "box": d.box, "text": d.text, "z": d.z, "look": css_look(d.look, loaded.theme)}
             for d in lp.decorations
-            if d.box
+            if d.box and not d.hidden
         ]
         page_list.append(page)
 

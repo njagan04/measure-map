@@ -10,7 +10,6 @@ from __future__ import annotations
 import os
 import sys
 import threading
-import time
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +22,6 @@ from app.engine.graph_store import GraphStore
 from app.engine.library import Library
 from app.engine.mapping import suggest_mapping
 from app.engine.model_insights import build_overview
-from app.engine.pictures import exported_since, match_pages, render_page
 from app.engine.trace import trace
 from app.models.data_reconciliation import DataReconciliation, ReconciliationConfig
 from app.sources.files import SUPPORTED_EXTENSIONS, list_sheets, read_dataset
@@ -54,8 +52,6 @@ class Api:
         self._path: Path | None = None
         self._model: LoadedModel | None = None
         self._graph: GraphStore | None = None
-        self._pdf: tuple[Path, list[str]] | None = None  # the real pages, and which page each one is
-        self._asked: float | None = None  # when Power BI was opened to make the PDF
         self._files: dict[str, Path] = {}
         self._result: DataReconciliation | None = None
 
@@ -115,68 +111,8 @@ class Api:
             model = self._library.load(path, reread)
             graph = build_graph(model)
             overview = build_overview(model, graph)
-            self._path, self._model, self._graph, self._pdf, self._asked = path, model, graph, None, None
-            pdf = self._library.pdf(path)
-            if pdf:
-                try:
-                    self._pdf = pdf, match_pages(pdf, model.pages)
-                except ValueError as e:
-                    model.warnings.append(str(e))
-        return overview | {"pictures": self._pictures()}
-
-    # ----------------------------------------------------- how a page looks
-    def _pictures(self) -> dict | None:
-        if self._pdf is None:
-            return None
-        pdf, pages = self._pdf
-        made = pdf.stat().st_mtime
-        older = self._path.exists() and made < self._path.stat().st_mtime
-        return {
-            "pages": pages,
-            "name": "Power BI" if pdf.parent == self._library.folder else pdf.name,
-            "made": made * 1000,
-            "older": older,
-        }
-
-    def pictures_pick(self) -> dict | None:
-        """Take the real pages from the PDF Power BI exported."""
-        if self._model is None:
-            raise ValueError("Open a Power BI file first.")
-        pdf = self._pick("PDF files", (".pdf",))
-        if pdf is None:
-            return None
-        self._pdf = pdf, match_pages(pdf, self._model.pages)
-        self._library.set_pdf(self._path, pdf)
-        return self._pictures()
-
-    def pictures_open(self) -> bool:
-        """Open the report in Power BI, where the person exports it as PDF."""
-        if self._path is None or not self._path.exists():
-            raise ValueError("The Power BI file is not where it was. Open it again first.")
-        self._asked = time.time()
-        os.startfile(self._path)
-        return True
-
-    def pictures_find(self) -> dict | None:
-        """The PDF Power BI has made since then, once it is complete and has this report's pages."""
-        if self._asked is None or self._path is None:
-            return None
-        for pdf in exported_since(self._asked, self._path):
-            try:
-                pages = match_pages(pdf, self._model.pages)
-                self._pdf = self._library.keep_pdf(self._path, pdf), pages
-            except (ValueError, OSError):  # still being written, or another report's
-                continue
-            self._asked = None
-            return self._pictures()
-        return None
-
-    def page_picture(self, page_id: str) -> str | None:
-        if self._pdf is None or page_id not in self._pdf[1]:
-            return None
-        pdf, pages = self._pdf
-        size = next(p.size for p in self._model.pages if p.id == page_id)
-        return render_page(pdf, pages.index(page_id), size)
+            self._path, self._model, self._graph = path, model, graph
+        return overview
 
     def image(self, name: str) -> str | None:
         """An image of the report itself: a background or a logo."""

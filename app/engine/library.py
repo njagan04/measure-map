@@ -16,7 +16,7 @@ from pydantic import TypeAdapter
 
 from app.connectors.model_file import LoadedModel, load_model_file
 
-VERSION = 4  # raise it when the reader finds more, so saved entries are read again
+VERSION = 6  # raise it when the reader finds more, so saved entries are read again
 _MODEL = TypeAdapter(LoadedModel)
 
 
@@ -53,33 +53,11 @@ class Library:
         entries = self._entries()
         if entries.pop(file_id, None) is not None:
             _write(self._index, json.dumps(entries).encode())
-            for kind in ("json", "pdf"):
-                (self.folder / f"{file_id}.{kind}").unlink(missing_ok=True)
-
-    @staticmethod
-    def _id(path: Path) -> str:
-        return hashlib.sha256(os.path.normcase(os.path.abspath(path)).encode()).hexdigest()[:16]
-
-    def pdf(self, path: Path) -> Path | None:
-        """The PDF with the report's pages: the one that was picked, or one with the same name next to it."""
-        picked = self._entries().get(self._id(path), {}).get("pdf")
-        return next((p for p in (picked and Path(picked), path.with_suffix(".pdf")) if p and p.is_file()), None)
-
-    def keep_pdf(self, path: Path, pdf: Path) -> Path:
-        """Power BI's own copy is temporary, so keep one. It goes when the file is taken off the list."""
-        kept = self.folder / f"{self._id(path)}.pdf"
-        _write(kept, pdf.read_bytes())
-        self.set_pdf(path, kept)
-        return kept
-
-    def set_pdf(self, path: Path, pdf: Path) -> None:
-        entries = self._entries()
-        entries[self._id(path)]["pdf"] = str(pdf)
-        _write(self._index, json.dumps(entries).encode())
+            (self.folder / f"{file_id}.json").unlink(missing_ok=True)
 
     def load(self, path: Path, reread: bool = False) -> LoadedModel:
         path = Path(os.path.abspath(path))
-        file_id = self._id(path)
+        file_id = hashlib.sha256(os.path.normcase(path).encode()).hexdigest()[:16]
         saved = self.folder / f"{file_id}.json"
         entries = self._entries()
         entry = entries.get(file_id, {})
@@ -105,7 +83,7 @@ class Library:
         elif model is None:
             model = load_model_file(path)
             _write(saved, _MODEL.dump_json(model))
-            entry |= {"path": str(path), "state": state, "read": now}
+            entry = {"path": str(path), "state": state, "read": now}
         entries[file_id] = {**entry, "opened": now}
         _write(self._index, json.dumps(entries).encode())
         return model

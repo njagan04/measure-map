@@ -5,13 +5,8 @@ from __future__ import annotations
 import json
 import zipfile
 
-import pytest
-from PIL import Image
-
 from app.connectors.look import css_look, look_of, read_image, read_theme
-from app.connectors.model_file import LoadedPage
-from app.engine.library import Library
-from app.engine.pictures import match_pages, render_page
+from app.connectors.pbip import hidden_items, parse_visual_json
 
 
 def _literal(value):
@@ -58,34 +53,42 @@ def test_images_are_only_taken_from_the_report_itself(tmp_path):
     assert read_image(path, "T.json") is read_image(path, "../../../DataModel") is None
 
 
-def test_real_pages_come_from_the_pdf_without_its_margins(tmp_path):
-    pages = [LoadedPage(id=i, name=i, hidden=i == "tip") for i in ("one", "tip", "two")]
-    sheets = []
-    for colour in ("red", "blue"):
-        sheet = Image.new("RGB", (1280, 1000), "white")  # taller than the page: a margin above and below
-        sheet.paste(colour, (0, 140, 1280, 860))
-        sheets.append(sheet)
-    pdf = tmp_path / "report.pdf"
-    sheets[0].save(pdf, save_all=True, append_images=sheets[1:])
-    assert match_pages(pdf, pages) == ["one", "two"]  # the hidden page is not in it
-    import base64
-    import io
+def test_a_chart_is_read_as_the_report_sets_it_up():
+    def column(name):
+        return {"Column": {"Expression": {"SourceRef": {"Entity": "Sales"}}, "Property": name}}
 
-    picture = Image.open(io.BytesIO(base64.b64decode(render_page(pdf, 1, [1280, 720]).split(",")[1])))
-    assert abs(picture.width / picture.height - 1280 / 720) < 0.01
-    assert picture.getpixel((5, 5))[2] > 200 and picture.getpixel((5, 5))[0] < 60
-    with pytest.raises(ValueError, match="has 2 pages, but this report has 1"):
-        match_pages(pdf, pages[:1])
-    Image.new("RGB", (20, 4000)).save(tmp_path / "thin.pdf")  # would be 480,000 pixels tall at full width
-    thin = render_page(tmp_path / "thin.pdf", 0, [20, 4000])
-    assert max(Image.open(io.BytesIO(base64.b64decode(thin.split(",")[1]))).size) <= 2401
-    (tmp_path / "bad.pdf").write_text("no")
-    with pytest.raises(ValueError, match="could not be read"):
-        match_pages(tmp_path / "bad.pdf", pages)
+    total = {"Measure": {"Expression": {"SourceRef": {"Entity": "Sales"}}, "Property": "Total"}}
+    north = {"Comparison": {"Left": column("Region"), "Right": {"Literal": {"Value": "'North'"}}}}
+    wells = {
+        "Category": [{"field": column("Month"), "queryRef": "Sales.Month"}],
+        "Series": [{"field": column("Region"), "queryRef": "Sales.Region"}],
+        "Y": [{"field": total, "queryRef": "Sales.Total", "displayName": "Revenue"}],
+    }
+    visual = {
+        "visualType": "columnChart",
+        "query": {
+            "queryState": {k: {"projections": v} for k, v in wells.items()},
+            "sortDefinition": {"sort": [{"field": total, "direction": "Descending"}]},
+        },
+        "objects": {
+            "valueAxis": [{"properties": {"show": _literal("false")}}],
+            "dataPoint": [{"properties": {"fill": _theme(2, 0)}, "selector": {"data": [{"scopeId": north}]}}],
+            "columnWidth": [{"properties": {"value": _literal("120D")}, "selector": {"metadata": "Sales.Total"}}],
+        },
+    }
+    read = parse_visual_json("v", {"visual": visual})
+    assert [(p["role"], p["name"], p["measure"]) for p in read.parts] == [
+        ("Category", "Month", False),
+        ("Series", "Region", False),
+        ("Y", "Revenue", True),
+    ]
+    assert read.sort == "down"
+    look = css_look(read.look, ["#ffffff", "#000000", "#204060"])
+    assert look["series"] == [["Region", "North", "rgb(32 64 96 / 1)"]]
+    assert look["y"] == {"show": False} and look["widths"] == {"Sales.Total": 120}
 
 
-def test_a_pdf_next_to_the_report_is_found(tmp_path):
-    library = Library(tmp_path / "data")
-    assert library.pdf(tmp_path / "a.pbix") is None
-    (tmp_path / "a.pdf").write_bytes(b"x")
-    assert library.pdf(tmp_path / "a.pbix") == tmp_path / "a.pdf"
+def test_what_is_in_a_hidden_group_is_hidden():
+    items = {"group": (True, None), "inner": (False, "group"), "chart": (False, "inner"), "card": (False, None)}
+    assert hidden_items(items) == {"group", "inner", "chart"}
+    assert hidden_items({"a": (False, "b"), "b": (False, "a")}) == set()

@@ -21,7 +21,6 @@ let turn = 0; // counts moves, so a slow answer never pulls the person back
 let past = []; // what was focused before, for Back
 let open = new Set(); // unfolded tables
 let info = new Map(); // id -> measure, column, table or visual, with its type
-let real = true; // show the pages from the PDF, when there is one
 const images = new Map(); // pictures already asked for
 const compare = { left: null, right: null, out: null, tolerance: 0 };
 
@@ -55,8 +54,6 @@ async function openWith(method, ...args) {
 function show(data) {
   turn++;
   model = data;
-  clearInterval(waiting);
-  waiting = null;
   images.clear();
   HUES = data.colours.map((c, i) => c || HUES[i]);
   while (HUES.length < 6) HUES.push(HUES[0]);
@@ -175,36 +172,27 @@ const header = (title, kind, hint, ...more) =>
     h("div", {}, h("h1", {}, title), h("span", { class: "soft" }, kind)), more, h("span", { class: "soft hint" }, hint));
 
 // ---------------------------------------------------------------- report page
-/** Puts a picture behind an element once it is there: a real page, or an image of the report. */
-function backdrop(el, method, name) {
-  if (!images.has(name)) images.set(name, window.pywebview.api[method](name).catch(() => null));
+/** Puts one of the report's own images behind an element, once it is there. */
+function image(el, name) {
+  if (!images.has(name)) images.set(name, window.pywebview.api.image(name).catch(() => null));
   images.get(name).then((url) => url && (el.style.backgroundImage = `url("${url}")`));
 }
-const image = (el, name) => backdrop(el, "image", name);
-const isReal = (p) => real && model.pictures?.pages.includes(p.id);
-const shows = (v) => (v.shows || []).map((id) => ({ id, name: v.fields.find((f) => f.id === id)?.name ?? id, measure: info.get(id)?.type === "MEASURE" }));
-function visualBox(v, props, pick) {
-  const kind = v.kind || v.type, k = v.look;
-  const titled = k.title ?? !/card|slicer|table|matrix/i.test(kind); // as Power BI does when nothing is set
-  return h("div", { ...props, class: `visual ${/slicer/i.test(kind) ? "tight" : ""} ${props.class || ""}`, "data-id": v.id, css: { background: k.back === false ? "transparent" : k.back_colour, "border-color": k.border } },
-    titled && h("div", { class: "v-title", css: { color: k.title_colour } }, v.title), sketch(kind, shows(v), pick, k));
-}
-/** The visual as it is on the real page: that part of the picture. Percentages place it at any size. */
-function cutout(v) {
-  const [x, y, w, height] = v.box, [pw, ph] = v.page.size;
-  const at = (from, own, whole) => `${whole > own ? (from / (whole - own)) * 100 : 0}%`;
-  const el = h("div", { class: "cutout", css: { "aspect-ratio": `${w} / ${height}`, "max-width": `${Math.min(w * 1.6, (400 * w) / height)}px`, "background-size": `${(pw / w) * 100}% ${(ph / height) * 100}%`, "background-position": `${at(x, w, pw)} ${at(y, height, ph)}` } });
-  backdrop(el, "page_picture", v.page.id);
-  return el;
+/** A visual in its own size on the page, drawn from how the report sets it up. */
+function visualBox(v, props) {
+  const k = v.look, [, , w, height] = v.box, [top, right, bottom, left] = [0, 1, 2, 3].map((i) => k.padding?.[i] ?? (/slicer/i.test(v.kind) ? 2 : 5));
+  const titled = k.title ?? !/card|slicer|table|matrix/i.test(v.kind); // as Power BI does when nothing is set
+  const size = ((k.title_size || 12) * 4) / 3, dates = v.parts.some((p) => !p.measure && /category|axis/i.test(p.role) && (/date/i.test(info.get(p.id)?.data_type) || /date|month|year|week|quarter/i.test(p.name)));
+  return h("div", { ...props, class: `visual ${props.class || ""}`, "data-id": v.id, css: { width: `${w}px`, height: `${height}px`, padding: `${top}px ${right}px ${bottom}px ${left}px`, background: k.back === false ? "transparent" : k.back_colour, "border-color": k.border } },
+    titled && h("div", { class: "v-title", css: { color: k.title_colour, "font-size": `${size}px`, "font-weight": k.title_bold ? 700 : 500, "text-align": k.title_align } }, v.title),
+    sketch(v, w - left - right - 2, height - top - bottom - 2 - (titled ? size * 1.45 : 0), dates));
 }
 /** A page at its own size, scaled by CSS. `visual` makes each visual's element, `full` adds how the page looks. */
 function paper(p, scale, visual, full) {
   const [w, height] = p.size;
   const place = (el, { box, z }) => { el.style.zIndex = z; [["left", 0], ["top", 1], ["width", 2], ["height", 3]].forEach(([k, i]) => (el.style[k] = `${box[i]}px`)); return el; };
   const inner = h("div", { class: "paper-in", css: { width: `${w}px`, height: `${height}px`, transform: `scale(${scale})`, background: full && p.look.back_colour } },
-    full && !isReal(p) && p.decorations.map((d) => decoration(d, image)), p.visuals.filter((v) => v.box.length).map((v) => place(visual(v), v)));
-  if (full && isReal(p)) backdrop(inner, "page_picture", p.id);
-  else if (full && p.look.image) image(inner, p.look.image);
+    full && p.decorations.map((d) => decoration(d, image)), p.visuals.filter((v) => v.box.length && !v.hidden).map((v) => place(visual(info.get(v.id)), v)));
+  if (full && p.look.image) image(inner, p.look.image);
   return h("div", { class: "paper", css: { width: `${w * scale}px`, height: `${height * scale}px` } },
     inner);
 }
@@ -212,67 +200,22 @@ function renderPage() {
   const area = h("div", { class: "desk" });
   $("view").replaceChildren(area);
   if (!page.visuals.length) return area.replaceChildren(h("p", { class: "soft" }, "This page has no visuals that show data."));
-  const strip = realPages();
-  const scale = Math.min((area.clientWidth - 40) / page.size[0], (area.clientHeight - (strip ? 150 : 100)) / page.size[1]);
+  const scale = Math.min((area.clientWidth - 40) / page.size[0], (area.clientHeight - 100) / page.size[1]);
   area.replaceChildren(
-    strip || "",
     paper(page, scale, (v) => {
       const start = (e) => go(v.id, e.currentTarget);
       const props = { class: "live", role: "button", tabindex: 0, title: `${v.title}\nClick to see what it uses`, "aria-label": `${v.title}, see what it uses`, onclick: start, onkeydown: (e) => { if (e.key === "Enter") start(e); } };
-      return isReal(page) ? h("div", { ...props, class: "live hot", "data-id": v.id }) : visualBox(v, props);
+      return visualBox(v, props);
     }, true),
-    h("p", { class: "soft" }, "Click a visual to see what it uses. ", source()));
+    h("p", { class: "soft" }, "Click a visual to see what it uses. Grey bars stand for values, which are not read."));
   // visuals that lie under others can't be clicked on the page, so they are listed below it
   const under = [...area.querySelectorAll(".live")].filter((el) => {
     const r = el.getBoundingClientRect();
     return ![0.1, 0.3, 0.5, 0.7, 0.9].some((x) => [0.15, 0.5, 0.85].some((y) => document.elementFromPoint(r.left + r.width * x, r.top + r.height * y)?.closest(".live") === el));
   }).map((el) => info.get(el.dataset.id));
-  if (under.length) area.append(h("p", { class: "soft" }, "Behind other visuals: ", under.map((v) => [h("button", { class: "tool", onclick: () => go(v.id) }, v.title), " "])));
-}
-
-const button = (text, onclick, main) => h("button", { class: main ? "go" : "tool", onclick }, text);
-let waiting = null; // set while Power BI is making the PDF
-function usePictures(got) {
-  if (!got) return;
-  clearInterval(waiting);
-  waiting = null;
-  images.clear();
-  model.pictures = got;
-  real = true;
-  render();
-}
-const pickPdf = async () => usePictures(await call("Reading the PDF…", "pictures_pick"));
-/** Opens the report in Power BI, then looks for the PDF it makes until it is there. */
-async function fetchPictures() {
-  if ((await call("Opening Power BI…", "pictures_open")) == null) return;
-  const file = model;
-  clearInterval(waiting);
-  const stop = () => { clearInterval(waiting); waiting = null; };
-  waiting = setInterval(async () => {
-    if (model !== file) return stop();
-    const got = await window.pywebview.api.pictures_find().catch(() => null);
-    if (got && waiting && model === file) { usePictures(got); toast("These are your real pages now."); }
-  }, 3000);
-  render();
-}
-/** The strip that offers the real pages, until there are any. */
-function realPages() {
-  if (model.pictures) return null;
-  if (waiting) return h("div", { class: "strip" },
-    h("span", {}, h("b", {}, "Waiting for Power BI. "), "When your report is open there, choose File → Export → Export to PDF. The real pages then appear here by themselves."),
-    button("I have the PDF", pickPdf), button("Cancel", () => { clearInterval(waiting); waiting = null; render(); }));
-  return h("div", { class: "strip" },
-    h("span", {}, h("b", {}, "This is a drawing. "), "Power BI can supply the real pages, with your real charts and numbers."),
-    button("Show my real pages", fetchPictures, true), button("I have a PDF", pickPdf));
-}
-/** Where the look of the page comes from, and how to change it. */
-function source() {
-  const p = model.pictures;
-  if (!p) return "";
-  const made = new Date(p.made).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
-  return [
-    isReal(page) ? `Pictures from ${p.name}, ${made}${p.older ? ", older than the report" : ""}. ` : p.pages.includes(page.id) ? "" : "This page is not in the PDF, so it is drawn. ",
-    p.pages.includes(page.id) && [button(real ? "Show the drawing" : "Show the real page", () => { real = !real; render(); }), " "], button("Change PDF", pickPdf)];
+  const list = (text, visuals) => visuals.length && area.append(h("p", { class: "soft" }, text, visuals.map((v) => [h("button", { class: "tool", onclick: () => go(v.id) }, v.title), " "])));
+  list("Behind other visuals: ", under);
+  list("Hidden in the report: ", page.visuals.filter((v) => v.hidden));
 }
 
 // --------------------------------------------------------------- lanes of cards
@@ -295,12 +238,12 @@ function cardsOf(nodes, laneOf) {
   return lanes;
 }
 
-function laneEl(title, cards, pick, tag) {
+function laneEl(title, cards, tag) {
   return h("div", { class: "lane" }, h("h3", {}, title), cards.map((c) =>
     h("div", { class: `card ${c.id === "?" ? "gone" : ""}` },
-      h("button", { class: "head", "data-node": c.id, disabled: c.id === "?", title: c.name, onclick: () => pick(c.id) }, icon("TABLE"), h("span", {}, c.name)),
+      h("button", { class: "head", "data-node": c.id, disabled: c.id === "?", title: c.name, onclick: () => go(c.id) }, icon("TABLE"), h("span", {}, c.name)),
       c.source && h("div", { class: "source", title: info.get(c.id)?.source }, c.source),
-      c.rows.map((n) => h("button", { class: "field", "data-node": n.id, title: n.name, onclick: () => pick(n.id), ondblclick: () => info.has(n.id) && go(n.id) }, icon(n.type), h("span", {}, n.name), tag?.(n) && h("small", {}, tag(n)))))));
+      c.rows.map((n) => h("button", { class: "field", "data-node": n.id, title: info.has(n.id) ? n.name : `${n.name}\nThe report uses this field, but the model doesn't have it`, onclick: () => info.has(n.id) && go(n.id) }, icon(n.type), h("span", {}, n.name), tag?.(n) && h("small", {}, tag(n)))))));
 }
 /** What a link says, read from left to right. */
 function meaning(edge, to) {
@@ -311,9 +254,9 @@ function meaning(edge, to) {
 }
 /**
  * The lines on a board, between elements marked data-node. Nothing picked: one soft line
- * per card. Picked: the exact path of that field; everything else fades, or is hidden when `long`.
+ * per card, and one to every visual. Picked: the exact path of that field; everything else fades.
  */
-function wires(board, edges, long) {
+function wires(board, edges) {
   const svg = h("svg", { class: "lines" });
   board.prepend(svg);
   let line = null; // the edges of the line that was clicked
@@ -328,7 +271,7 @@ function wires(board, edges, long) {
     const out = new Map();
     for (const e of edges) {
       const hot = line ? line.includes(e) : near?.has(e.from) && near.has(e.to);
-      const [a, b] = [e.from, e.to].map((id) => (hot ? spot.get(id) : spot.get(id).closest(".card") || spot.get(id)));
+      const [a, b] = [e.from, e.to].map((id) => (hot || spot.get(id).matches(".result") ? spot.get(id) : spot.get(id).closest(".card") || spot.get(id)));
       if (!a.getClientRects().length || !b.getClientRects().length) continue; // hidden
       if (a === b || a.closest(".card") === b || b.closest(".card") === a || (a.classList.contains("head") && a.closest(".card") === b.closest(".card"))) continue;
       const p = box(a), q = box(b), same = Math.abs(p.l - q.l) < 60;
@@ -367,6 +310,11 @@ function wires(board, edges, long) {
     paint();
   }
   board.addEventListener("scroll", () => requestAnimationFrame(paint)); // the visual stays put while the cards scroll
+  board.querySelectorAll("button[data-node]").forEach((el) => { // pointing at a field shows its path, clicking opens it
+    el.addEventListener("mouseenter", () => line || mark(el.dataset.node));
+    el.addEventListener("mouseleave", () => line || mark(null));
+  });
+  board.addEventListener("click", (e) => { if (!e.target.closest("button, .pop")) mark(null); });
   paint();
   return mark;
   function mark(id) {
@@ -377,7 +325,6 @@ function wires(board, edges, long) {
       const todo = [id], seen = new Set(todo);
       while (todo.length) for (const e of side.get(todo.pop()) || []) if (!seen.has(e[end])) { seen.add(e[end]); near.add(e[end]); todo.push(e[end]); }
     }
-    board.classList.toggle("only", !!id && !!long);
     board.querySelectorAll("[data-node]").forEach((el) => el.classList.toggle("chosen", el.dataset.node === id));
     light();
   }
@@ -390,90 +337,69 @@ function renderVisual() {
   const shown = new Set(v.shows);
   const lanes = cardsOf(focus.nodes, (n) => (n.type === "MEASURE" ? "Measures" : "Tables and columns"));
   const tag = (n) => (!direct.has(n.id) ? (n.type === "MEASURE" ? "indirect" : null) : shown.has(n.id) ? null : direct.get(n.id).filter ? "filter" : "title or format");
-  const facts = h("div", { class: "facts" });
-  let mark;
-  const all = () => { mark(null); overview(); };
-  const pick = (id) => { mark(id); fact(facts, id, all); };
+  const count = (type) => [...direct.keys()].filter((id) => (info.get(id)?.type ?? "MISSING") === type).length;
+  const gone = count("MISSING"), [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], scale = Math.min(540 / w, 420 / height, 1.7);
+  const stage = h("div", { class: "stage", "data-node": v.id, css: { width: `${w * scale}px`, height: `${height * scale}px` } }, visualBox({ ...v, box: [0, 0, w, height] }, { css: null }));
+  stage.firstChild.style.transform = `scale(${scale})`;
   const board = h("div", { class: "board" },
-    ["Tables and columns", "Measures"].filter((l) => lanes.has(l)).map((l) => laneEl(l, lanes.get(l), pick, tag)),
-    h("div", { class: "right" },
-      h("div", { class: "stage", "data-node": v.id }, isReal(v.page) ? cutout(v) : visualBox(v, { class: /card|slicer|kpi/i.test(v.kind) ? "small" : "" }, pick)),
-      facts));
-  board.addEventListener("click", (e) => { if (!e.target.closest("button, .facts, .pop")) all(); });
-  const overview = () => {
-    const count = (type) => [...direct.keys()].filter((id) => (info.get(id)?.type ?? "MISSING") === type).length;
-    const gone = count("MISSING");
-    facts.replaceChildren(
+    ["Tables and columns", "Measures"].filter((l) => lanes.has(l)).map((l) => laneEl(l, lanes.get(l), tag)),
+    h("div", { class: "right" }, stage, h("div", { class: "facts" },
       h("p", {}, `Uses ${plural(count("MEASURE"), "measure")} and ${plural(count("COLUMN"), "column")}.`),
-      gone ? h("p", { class: "bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`) : "",
-      h("p", { class: "soft" }, "Click a field, or a line, to follow it."));
-  };
+      gone > 0 && h("p", { class: "bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`),
+      h("p", { class: "soft" }, "Point at a field to see its path. Click it for its formula and every visual that uses it."))));
   $("view").replaceChildren(h("div", { class: "sheet" }, header(v.title, `Visual on ${v.page.name}`, "Built from  →"), board));
-  overview();
-  mark = wires(board, focus.edges, board.scrollHeight > board.clientHeight);
-}
-/** What a clicked field is, under the visual. */
-async function fact(box, id, all) {
-  const x = info.get(id);
-  if (!x) return box.replaceChildren(h("b", {}, id), h("p", { class: "bad" }, "The report uses this field, but the model doesn't have it. It was renamed or removed."));
-  const r = await call("", "trace", id);
-  if (!r) return;
-  const seen = r.nodes.filter((n) => n.side === "down" && n.type === "VISUAL");
-  box.replaceChildren(
-    h("div", { class: "fact-head" }, icon(x.type), h("b", {}, x.name), h("span", { class: "soft" }, x.type === "TABLE" ? "" : info.get(x.table)?.name)),
-    x.expression && !x.steps?.length ? h("pre", {}, x.expression.trim()) : "",
-    x.explanation ? h("p", {}, x.explanation) : "",
-    x.source ? h("p", { class: "soft" }, `Loaded from ${x.source}`) : "",
-    h("p", {}, `Used by ${plural(seen.length, "visual")} on ${plural(new Set(seen.map((n) => n.where)).size, "page")}.`),
-    h("button", { class: "go", onclick: () => go(id) }, "Show everywhere it is used"), " ",
-    h("button", { class: "tool", onclick: all }, "Show all fields"));
+  wires(board, focus.edges);
 }
 
 // ------------------------------------------------- one measure, column or table
+/** A formula with its strings, comments and functions coloured, so it reads as in Power BI. */
+function code(text) {
+  const out = [], re = /(\/\/[^\n]*|--[^\n]*|\/\*[\s\S]*?\*\/)|("(?:[^"]|"")*")|(\[[^\]\n]*\])|\b(VAR|RETURN|let|in|each|if|then|else)\b|([A-Za-z_][\w.]*)(?=\s*\()/g;
+  let from = 0;
+  for (const m of text.matchAll(re)) {
+    out.push(text.slice(from, m.index), h("span", { class: ["c-note", "c-text", "c-field", "c-word", "c-call"][m.slice(1).findIndex((g) => g != null)] }, m[0]));
+    from = m.index + m[0].length;
+  }
+  return h("pre", {}, out, text.slice(from));
+}
 function renderField() {
   const x = info.get(focus.id);
   const direct = new Set(focus.edges.filter((e) => e.from === x.id).map((e) => e.to));
   const up = cardsOf(focus.nodes.filter((n) => n.side === "up"), () => "Built from");
   const own = x.type === "TABLE" ? new Set(x.columns.map((c) => c.id)) : new Set();
   const down = cardsOf(focus.nodes.filter((n) => n.side !== "up" && n.id !== x.id && !own.has(n.id)), () => "Used by");
-  const lit = new Map(focus.nodes.filter((n) => n.type === "VISUAL" && n.side === "down").map((n) => [n.id, direct.has(n.id)]));
+  const users = new Set(focus.nodes.filter((n) => n.type === "VISUAL" && n.side === "down").map((n) => n.id));
   const maybe = new Set(focus.impact.maybe.map((n) => n.id));
-  const pages = model.pages.filter((p) => p.visuals.some((v) => lit.has(v.id)));
-  const also = model.pages.filter((p) => !pages.includes(p) && p.visuals.some((v) => maybe.has(v.id)));
-  const risk = focus.impact.risk;
-  let mark;
-  const pick = (id) => mark(id);
-  const thumb = (p) => {
-    const n = p.visuals.filter((v) => lit.has(v.id)).length;
-    return h("div", { class: "thumb", "data-node": p.id },
-      h("div", { class: "thumb-name" }, h("b", {}, p.name), h("span", { class: "soft" }, n ? plural(n, "visual") : "may be affected")),
-      paper(p, 280 / p.size[0], (v) => {
-        const how = lit.has(v.id) ? (lit.get(v.id) ? "lit" : "lit through") : maybe.has(v.id) ? "maybe" : "";
-        return h("button", { class: `spot ${how}`, title: `${v.title}${how === "lit through" ? "\nUses it through another measure" : how === "maybe" ? "\nMay be affected through a relationship" : ""}`, "aria-label": v.title, onclick: (e) => go(v.id, e.currentTarget) }, how && h("span", {}, v.title));
-      }));
+  const pagesOf = (ids) => model.pages.map((p) => ({ p, visuals: p.visuals.filter((v) => ids.has(v.id)) })).filter((g) => g.visuals.length);
+  const pages = pagesOf(users), also = pagesOf(maybe);
+  /** A page as a card: a small map of where, then every visual by name. */
+  const result = ({ p, visuals }, sure) => {
+    const lit = new Set(visuals.map((v) => v.id));
+    return h("div", { class: `thumb ${sure ? "" : "maybe"}` },
+      h("button", { class: "thumb-name", title: `Open ${p.name}`, onclick: () => { turn++; page = p; focus = null; past = []; render(); } }, h("b", {}, p.name), h("span", { class: "soft" }, plural(visuals.length, "visual"))),
+      paper(p, 298 / p.size[0], (v) => h("i", { class: `spot ${lit.has(v.id) ? "lit" : ""}` })),
+      visuals.map((v) => h("button", { class: "field result", "data-node": sure ? v.id : null, title: v.title, onclick: (e) => go(v.id, e.currentTarget) }, icon("VISUAL"), h("span", {}, v.title), sure && !direct.has(v.id) && x.type !== "TABLE" ? h("small", {}, "indirect") : v.hidden && h("small", {}, "hidden"))));
   };
-  const note = lit.size ? `${plural(lit.size, "visual")} on ${plural(pages.length, "page")} would change with it.` : "No visual in this report uses it.";
+  const risk = focus.impact.risk;
+  const language = x.type === "TABLE" ? (x.kind === "calculated" || x.kind === "parameter" ? "DAX" : "Power Query") : "DAX";
   const board = h("div", { class: "board" },
-    ["Built from"].filter((l) => up.has(l)).map((l) => laneEl(l, up.get(l), pick)),
+    up.has("Built from") && laneEl("Built from", up.get("Built from")),
     h("div", { class: "lane self" }, h("h3", {}, x.type === "MEASURE" ? "This measure" : x.type === "TABLE" ? "This table" : "This column"),
       h("div", { class: "card me", "data-node": x.id },
         h("div", { class: "fact-head" }, icon(x.type), h("b", {}, x.name)),
-        x.description ? h("p", {}, x.description) : "",
-        x.unresolved?.length ? h("p", { class: "bad" }, `Not found in the model: ${x.unresolved.join(", ")}`) : "",
-        x.expression ? h("pre", {}, x.expression.trim()) : "",
-        x.explanation ? h("p", {}, x.explanation) : "",
-        x.source ? h("p", { class: "soft" }, `Loaded from ${x.source}`) : "",
+        x.description && h("p", {}, x.description),
+        x.unresolved?.length > 0 && h("p", { class: "bad" }, `Not found in the model: ${x.unresolved.join(", ")}`),
+        x.expression && [h("h3", {}, language), code(x.expression.trim())],
+        x.explanation && h("p", {}, x.explanation),
+        x.source && h("p", { class: "soft" }, `Loaded from ${x.source}`),
         h("p", {}, h("span", { class: `risk ${risk}` }, `${risk.toLowerCase()} risk to change`)),
-        h("p", {}, note),
-        focus.impact.joins.length ? [h("b", {}, "Relationships"), focus.impact.joins.map((j) => h("p", { class: "soft" }, j))] : "")),
-    ["Used by"].filter((l) => down.has(l)).map((l) => laneEl(l, down.get(l), pick)),
-    (pages.length || also.length) ? h("div", { class: "lane pages" }, h("h3", {}, "Where it shows in the report"), pages.map(thumb), also.length ? [h("h3", {}, "May be affected through a relationship"), also.map(thumb)] : "") : "");
-  board.addEventListener("click", (e) => { if (!e.target.closest("button")) mark(null); });
-  $("view").replaceChildren(h("div", { class: "sheet" }, header(x.name, x.type === "TABLE" ? "Table" : `${x.type === "MEASURE" ? "Measure" : "Column"} in ${info.get(x.table)?.name}`, lit.size ? "Click a lit visual to open it" : ""), board));
-  // a line goes to the page a visual is on
-  const home = (id) => (info.get(id)?.type === "VISUAL" ? info.get(id).page.id : own.has(id) ? x.id : id);
-  mark = wires(board, focus.edges.map((e) => ({ ...e, from: home(e.from), to: home(e.to), real: e })));
-  board.scrollLeft = 0;
+        h("p", {}, users.size ? `${plural(users.size, "visual")} on ${plural(pages.length, "page")} would change with it.` : "No visual in this report uses it."),
+        focus.impact.joins.length > 0 && [h("b", {}, "Relationships"), focus.impact.joins.map((j) => h("p", { class: "soft" }, j))])),
+    down.has("Used by") && laneEl("Used by", down.get("Used by")),
+    (pages.length || also.length) > 0 && h("div", { class: "lane pages" }, pages.length > 0 && [h("h3", {}, "Visuals that show it"), pages.map((g) => result(g, true))], also.length > 0 && [h("h3", {}, "May be affected through a relationship"), also.map((g) => result(g, false))]));
+  $("view").replaceChildren(h("div", { class: "sheet" }, header(x.name, x.type === "TABLE" ? "Table" : `${x.type === "MEASURE" ? "Measure" : "Column"} in ${info.get(x.table)?.name}`, users.size ? "Click a visual to open it" : ""), board));
+  const home = (id) => (own.has(id) ? x.id : id); // a table's columns are the table itself here
+  wires(board, focus.edges.map((e) => ({ ...e, from: home(e.from), to: home(e.to), real: e })));
 }
 
 // --------------------------------------------------------------------- model
@@ -492,26 +418,24 @@ function renderModel() {
   const keys = Map.groupBy(model.relationships.flatMap((r) => [[r.from_table, r.from], [r.to_table, r.to]]), (x) => x[0]);
   const lanes = [];
   for (const id of keys.keys()) (lanes[rank(id)] ??= []).push(info.get(id));
-  let mark;
   const checks = model.insights;
   const board = h("div", { class: "board" }, lanes.filter(Boolean).map((tables, i) =>
     h("div", { class: "lane" }, h("h3", {}, i ? "Filtered by the tables on the left" : "Lookup tables"), tables.filter(Boolean).map((t) =>
       h("div", { class: "card" },
-        h("button", { class: "head", "data-node": t.id, title: t.name, onclick: () => mark(t.id), ondblclick: () => go(t.id) }, icon("TABLE"), h("span", {}, t.name)),
+        h("button", { class: "head", "data-node": t.id, title: t.name, onclick: () => go(t.id) }, icon("TABLE"), h("span", {}, t.name)),
         h("div", { class: "source" }, `${plural(t.columns.length, "column")}${t.rows != null ? ` · ${plural(t.rows, "row")}` : ""}`),
         [...new Set(keys.get(t.id).map((k) => k[1]))].map((c) => h("button", { class: "field", title: `Where ${c} is used`, onclick: () => info.has(c) && go(c) }, icon(info.has(c) ? "COLUMN" : "MISSING"), h("span", {}, info.get(c)?.name ?? c))))))),
     !lanes.length && h("p", { class: "soft" }, "This model has no relationships."));
-  board.addEventListener("click", (e) => { if (!e.target.closest("button")) mark(null); });
   $("view").replaceChildren(
     h("div", { class: "sheet" },
-      h("header", { class: "bar" }, h("div", {}, h("h1", {}, "Model"), h("span", { class: "soft" }, "Click a table or a line to follow its relationships. Double-click to see where it is used."))),
+      h("header", { class: "bar" }, h("div", {}, h("h1", {}, "Model"), h("span", { class: "soft" }, "Point at a table, or click a line, to follow its relationships. Click a table to see where it is used."))),
       h("div", { class: "split" }, board,
         h("div", { class: "checks" }, h("h2", {}, checks.length ? `Things to check (${checks.length})` : "Nothing to check"),
           checks.map((c) => h("details", {},
             h("summary", {}, h("span", { class: `risk ${c.severity === "high" ? "HIGH" : c.severity === "medium" ? "MEDIUM" : ""}` }, c.severity), " ", c.title),
             h("p", { class: "soft" }, c.detail),
             (c.items || []).map((i) => (info.has(i) ? h("button", { class: "link-row", onclick: () => go(i) }, i) : h("p", {}, i)))))))));
-  mark = wires(board, edges);
+  wires(board, edges);
 }
 
 // ------------------------------------------------------------------- compare

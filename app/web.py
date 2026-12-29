@@ -25,10 +25,6 @@ METHODS = {
         "compare_pick",
         "compare",
         "export_compare",
-        "pictures_pick",
-        "pictures_open",
-        "pictures_find",
-        "page_picture",
         "image",
     ),
 }

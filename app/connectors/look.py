@@ -95,7 +95,109 @@ def look_of(objects, container) -> dict:
         "header": _plain(_properties(objects, "header").get("show")),
         "border": _colour(border.get("color")) if _plain(border.get("show")) else None,
     }
-    return {k: v for k, v in look.items() if v is not None}
+    return {k: v for k, v in look.items() if v is not None} | _chart_look(objects, container)
+
+
+def _said(**values) -> dict:
+    return {k: v for k, v in values.items() if v is not None}
+
+
+def _series(objects) -> list:
+    """The values of the legend that were given a colour: [name, colour], in the file's order."""
+    out: dict = {}
+    entries = _dig(objects, "dataPoint")
+    for entry in entries if isinstance(entries, list) else []:
+        data = _dig(entry, "selector", "data")
+        colour = _colour(_dig(entry, "properties", "fill"))
+        if isinstance(data, list) and len(data) == 1 and colour:
+            compared = _dig(data[0], "scopeId", "Comparison")
+            name = _plain({"expr": _dig(compared, "Right")})
+            if isinstance(name, float):
+                name = f"{name:g}"
+            if isinstance(name, str):
+                out.setdefault((_dig(compared, "Left", "Column", "Property"), name), colour)
+    return [[field, name, colour] for (field, name), colour in out.items()]
+
+
+def _by_field(objects, card: str, setting: str, read) -> dict:
+    """A setting made for one field, by the field's name in the query."""
+    out = {}
+    entries = _dig(objects, card)
+    for entry in entries if isinstance(entries, list) else []:
+        field = _dig(entry, "selector", "metadata")
+        value = read(_dig(entry, "properties", setting))
+        if isinstance(field, str) and value is not None and not _dig(entry, "selector", "data"):
+            out[field] = value
+    return out
+
+
+def _chart_look(objects, container) -> dict:
+    """How a chart, table or slicer is set up. Only what the file says: the rest is Power BI's default."""
+
+    def axis(name: str) -> dict:
+        at = _properties(objects, name)
+        return _said(
+            show=_plain(at.get("show")),
+            size=_plain(at.get("fontSize")),
+            colour=_colour(at.get("labelColor")),
+            title=_plain(at.get("showAxisTitle")),
+            grid=_plain(at.get("gridlineShow")),
+            grid_colour=_colour(at.get("gridlineColor")),
+            grid_width=_plain(at.get("gridlineThickness")),
+        )
+
+    legend, head, cells, header, items, title, pad = (
+        *(_properties(objects, k) for k in ("legend", "columnHeaders", "values", "header", "items")),
+        *(_properties(container, k) for k in ("title", "padding")),
+    )
+    mood = _properties(objects, "sentimentColor")
+    look = {
+        "x": axis("categoryAxis"),
+        "y": axis("valueAxis"),
+        "legend": _said(
+            show=_plain(legend.get("show")),
+            at=_plain(legend.get("position")),
+            size=_plain(legend.get("fontSize")),
+            colour=_colour(legend.get("labelColor")),
+        ),
+        "head": _said(
+            size=_plain(head.get("fontSize")),
+            colour=_colour(head.get("fontColor")),
+            back_colour=_colour(head.get("backColor")),
+            line_colour=_colour(head.get("outlineColor")),
+            bold=_plain(head.get("bold")),
+        ),
+        "slicer": _said(
+            text=_plain(header.get("text")),
+            size=_plain(header.get("textSize")),
+            colour=_colour(header.get("fontColor")),
+            bold=_plain(header.get("bold")),
+            item_size=_plain(items.get("textSize")),
+            item_colour=_colour(items.get("fontColor")),
+            item_back_colour=_colour(items.get("background")),
+            one=_plain(_properties(objects, "selection").get("strictSingleSelect")),
+        ),
+        "mood": _said(
+            up_colour=_colour(mood.get("sentimentColorFavourable")),
+            down_colour=_colour(mood.get("sentimentColorAdverse")),
+            sum_colour=_colour(mood.get("sentimentColorTotal")),
+        ),
+        "cell_size": _plain(cells.get("fontSize")),
+        "labels": _plain(_properties(objects, "labels").get("show")),
+        "names": _plain(_properties(objects, "categoryLabels").get("show")),
+        "names_size": _plain(_properties(objects, "categoryLabels").get("fontSize")),
+        "total": _plain(_properties(objects, "total").get("totals")),
+        "base_colour": _colour(_properties(objects, "dataPoint").get("fill"))
+        or _colour(_properties(objects, "dataPoint").get("defaultColor")),
+        "series": _series(objects),
+        "widths": _by_field(objects, "columnWidth", "value", _plain),
+        "field_colours": _by_field(objects, "dataPoint", "fill", _colour),
+        "title_size": _plain(title.get("fontSize")),
+        "title_bold": _plain(title.get("bold")),
+        "title_align": _plain(title.get("alignment")),
+        "padding": [_plain(pad.get(side)) for side in ("top", "right", "bottom", "left")] if pad else None,
+    }
+    return {k: v for k, v in look.items() if v is not None and v != {} and v != []}
 
 
 def page_look(meta: dict) -> dict:
@@ -127,9 +229,15 @@ def css_look(look: dict, theme: list[str]) -> dict:
     """The same look with its colours as CSS."""
     clear = {"fill": "fill_clear", "line": "line_clear", "back_colour": "back_clear"}
     out = {k: v for k, v in look.items() if not k.endswith("_clear")}
-    for key in ("fill", "line", "colour", "title_colour", "back_colour", "border"):
-        if key in out:
-            out[key] = _css(out[key], theme, look.get(clear.get(key, "")))
+    for key, value in out.items():
+        if key in ("fill", "line", "border") or key.endswith("colour"):
+            out[key] = _css(value, theme, look.get(clear.get(key, "")))
+        elif key == "series":
+            out[key] = [[field, name, _css(colour, theme, None)] for field, name, colour in value]
+        elif key == "field_colours":
+            out[key] = {field: _css(colour, theme, None) for field, colour in value.items()}
+        elif isinstance(value, dict):
+            out[key] = css_look(value, theme)
     return out
 
 
