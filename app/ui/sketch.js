@@ -152,14 +152,23 @@ const slice = (a, b, hue, hole) => {
 const round = (v, hole) => h("svg", { class: "chart", viewBox: "0 0 100 100" }, [0, 0.42, 0.7, 0.88].map((a, i, all) => slice(a, all[i + 1] ?? 0.999, v.look.series?.[i]?.[2] || HUES[i], hole)));
 const scaled = (box, ...kids) => h("svg", { class: "chart", viewBox: box, preserveAspectRatio: "none" }, kids);
 
-function slicer(v) {
-  const k = v.look, s = k.slicer || {}, size = (s.item_size || 10) * PX, name = s.text || v.parts.map((p) => p.name).join(", ");
-  const item = { "font-size": `${size}px`, color: s.item_colour, background: s.item_back_colour };
+/** A slicer as it is set up: a dropdown, a list, buttons, or a range; with the value it was saved with. `dates` says whether its field is a date or a number. */
+function slicer(v, dates) {
+  const k = v.look, s = k.slicer || {}, size = (s.item_size || 10) * PX, name = s.text || v.parts.map((p) => p.name).join(", "), t = v.kind.toLowerCase();
+  const mode = t.includes("advanced") ? "Buttons" : t.includes("text") ? "Text" : t.includes("list") ? "Basic" : k.mode || (dates ? "Between" : "Basic"); // the default isn't in the file
+  const space = `${(s.item_space ?? 4) * PX}px`, item = { "font-size": `${size}px`, color: s.item_colour, background: s.item_back_colour, "border-color": s.line_colour, "padding-top": space, "padding-bottom": space };
+  const bar = (width) => h("i", { css: { width, height: `${size * 0.55}px` } }), field = (text, width) => h("span", { class: "s-field", css: { ...item, width } }, text || bar("60%"));
+  const roll = dice(v.id), rows = Array.from({ length: 24 }, () => `${35 + roll() * 40}%`);
+  const chosen = s.chosen && s.chosen !== "Multiple selections" ? s.chosen : null, one = s.one || s.single;
+  const row = (content, on) => h("div", { class: on ? "on" : "", css: { "margin-bottom": space } }, h("i", { class: one ? "dot" : "tick", css: { width: `${size}px`, height: `${size}px` } }), content);
   return h("div", { class: "s-slicer" },
-    k.header !== false && h("span", { class: "s-name", css: { "font-size": `${(s.size || 10) * PX}px`, color: s.colour, "font-weight": s.bold ? 600 : 400 } }, name),
-    k.mode === "Between" ? h("div", { class: "s-between" }, h("i"), h("i"), h("hr")) :
-    k.mode && k.mode !== "Dropdown" ? h("div", { class: "s-list" }, [60, 45, 70, 50, 65, 40].map((w) => h("div", {}, h("i"), h("i", { css: { width: `${w}%` } })))) :
-    h("div", { class: "s-drop", css: item }, s.one ? h("i", { css: { height: `${size * 0.55}px` } }) : "All"));
+    k.header !== false && h("span", { class: "s-name", css: { "font-size": `${(s.size || 10) * PX}px`, color: s.colour, background: s.back_colour, "font-weight": s.bold ? 600 : 400 } }, name),
+    mode === "Dropdown" ? h("div", { class: "s-drop", css: item }, s.chosen ? h("span", {}, s.chosen) : s.one ? bar("45%") : "All") :
+    mode === "Text" ? field(s.chosen, "100%") :
+    mode === "Buttons" || (mode === "Basic" && s.across) ? h("div", { class: "s-tiles" }, [chosen, ...rows.slice(0, 5)].filter(Boolean).map((r, i) => h("div", { class: chosen && !i ? "on" : "", css: item }, chosen && !i ? chosen : bar(r)))) :
+    mode === "Basic" ? h("div", { class: "s-list", css: { "font-size": `${size}px`, color: s.item_colour, background: s.item_back_colour } }, s.all && !one && row("Select all"), chosen && row(chosen, true), rows.map((r) => row(bar(r)))) :
+    /relative/i.test(mode) ? h("div", { class: "s-range" }, field("Last", "30%"), field(null, "20%"), field(null, "40%")) :
+    h("div", { class: "s-range" }, mode !== "Before" && field(s.start), mode !== "After" && mode !== "Single" && field(s.end), h("hr")));
 }
 function card(v) {
   const k = v.look, size = (k.size || (v.parts.length > 1 ? 14 : 27)) * PX;
@@ -171,7 +180,7 @@ function card(v) {
 /** The body of a visual, `w` by `height` pixels. */
 function sketch(v, w, height, dates) {
   const t = v.kind.toLowerCase();
-  if (t.includes("slicer")) return slicer(v);
+  if (t.includes("slicer")) return slicer(v, dates);
   if (t.includes("card") || t === "kpi") return card(v);
   if (t.includes("table") || t.includes("matrix")) return grid(v, w, height);
   if (t.includes("waterfall")) return waterfall(v, w, height);

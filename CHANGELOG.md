@@ -9,6 +9,7 @@ The first version as a local app, built on [bi-investigation-platform](https://g
 ### Added
 - Power BI files are opened where they are, without a copy or a size limit. The original is never changed or deleted.
 - Large reports open faster: only the parts of the file that are needed get unpacked.
+- Slicers are drawn by type (dropdown, list, buttons, range), with the value they were saved with.
 - Impact lists the visuals and measures that rely on a relationship, under "May be affected".
 
 ### Changed
