@@ -132,11 +132,16 @@ function grid(v, w, height) {
   const count = Math.min(Math.ceil(height / (size * 1.75)), 60), total = matrix || k.total !== false;
   const style = { "text-align": null, "font-size": `${top}px`, color: head.colour, background: head.back_colour || "transparent", "font-weight": head.bold === false ? 400 : 600, "border-bottom-color": head.line_colour };
   const body = (name, bold) => h("tr", { class: bold ? "sum" : "" }, cols.map((c, i) => h("td", { class: c.measure ? "n" : "" }, name && !i ? name : h("i", { css: { width: `${c.measure ? 24 + roll() * 22 : 40 + roll() * 45}%`, height: `${size * 0.55}px` } }))));
-  return h("div", { class: "s-table", css: { "font-size": `${size}px` } },
+  const sideways = (e) => { // the wheel moves a wide table sideways, as there are no more rows to show
+    const el = e.currentTarget, was = el.scrollLeft;
+    el.scrollLeft += e.deltaX || e.deltaY;
+    if (el.scrollLeft !== was) e.preventDefault();
+  };
+  return h("div", { class: "s-table", css: { "font-size": `${size}px` } }, h("div", { class: "s-scroll", onwheel: sideways },
     h("table", { css: { width: `${cols.reduce((a, c) => a + c.width, 0)}px` } }, h("colgroup", {}, cols.map((c) => h("col", { css: { width: `${c.width}px` } }))),
       h("thead", {}, over.length > 0 && h("tr", {}, h("th", { css: style }, over[0].name), cols.slice(1).map(() => h("th", { css: style }, h("i", { css: { width: "60%", height: `${top * 0.55}px` } })))),
         !(over.length && values.length < 2) && h("tr", {}, cols.map((c) => h("th", { class: c.measure ? "n" : "", css: style, title: c.name }, c.name)))),
-      h("tbody", {}, Array.from({ length: count }, () => body()))),
+      h("tbody", {}, Array.from({ length: count }, () => body())))),
     total && h("div", { class: "s-sum" }, "Total"));
 }
 

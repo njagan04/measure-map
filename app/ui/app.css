@@ -79,14 +79,15 @@ input, select { width: 100%; padding: 6px 8px; border: 1px solid #c8c6c4; border
 .deco { pointer-events: none; display: flex; align-items: center; overflow: hidden; white-space: pre-wrap; padding: 2px 4px; line-height: 1.2; background-size: contain; background-position: center; background-repeat: no-repeat; }
 .d-image { background-size: contain; }
 
-.s-table { flex: 1; min-height: 0; overflow: hidden; position: relative; }
+.s-table { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.s-scroll { flex: 1; min-height: 0; overflow: auto hidden; scrollbar-width: thin; }
 .s-table table { margin: 0; table-layout: fixed; }
 .s-table th, .s-table td { padding: 3px 6px; white-space: nowrap; position: static; overflow: hidden; text-overflow: ellipsis; text-align: left; }
 .s-table th { border-bottom: 1px solid #a19f9d; background: none; }
 .s-table td { border-bottom: 1px solid #f0eeec; }
 .s-table .n { text-align: right; }
 .s-table i { display: inline-block; vertical-align: middle; background: #dcdad8; border-radius: 3px; }
-.s-sum { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-weight: 600; background: #fff; border-top: 1px solid #a19f9d; }
+.s-sum { flex: none; padding: 3px 6px; font-weight: 600; background: #fff; border-top: 1px solid #a19f9d; }
 .s-drop i { width: 45%; background: #c8c6c4; border-radius: 3px; }
 
 /* what something is built from, and where it is used */
