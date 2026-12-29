@@ -9,6 +9,7 @@ from __future__ import annotations
 import hmac
 import json
 import secrets
+import socket
 import subprocess
 import sys
 import webbrowser
@@ -63,6 +64,17 @@ class WebApi(Api):
         return Path(done.stdout) if done.stdout else None
 
 
+class Server(ThreadingHTTPServer):
+    """Has its port to itself: Windows otherwise lets another program listen on it too."""
+
+    allow_reuse_address = sys.platform != "win32"
+
+    def server_bind(self) -> None:
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
 def make_server(api: Api, key: str, port: int = PORT) -> ThreadingHTTPServer:
     """`key` is new on every start. Without it other programs and users on this computer get nothing."""
 
@@ -114,12 +126,15 @@ def make_server(api: Api, key: str, port: int = PORT) -> ThreadingHTTPServer:
         def log_message(self, *args) -> None:
             pass
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    return Server(("127.0.0.1", port), Handler)
 
 
 def main() -> None:
     key = secrets.token_urlsafe(32)
-    server = make_server(WebApi(data_folder(), Path(sys.argv[1]) if len(sys.argv) > 1 else None), key)
+    try:
+        server = make_server(WebApi(data_folder(), Path(sys.argv[1]) if len(sys.argv) > 1 else None), key)
+    except OSError as e:
+        sys.exit(f"Could not start on port {PORT}. Is Measure Map already running? ({e})")
     url = f"http://127.0.0.1:{server.server_port}/#{key}"
     print(f"Measure Map is running at {url} (Ctrl+C to stop)", flush=True)
     webbrowser.open(url)

@@ -157,6 +157,8 @@ def test_the_browser_version_only_answers_its_own_page(tmp_path, bim):
 
     ours = {"X-Measure-Map": "secret"}
     try:
+        with pytest.raises(OSError):  # nobody can share the port and collect the key
+            make_server(Api(tmp_path / "data"), "other", port=server.server_port)
         assert "bridge.js" in ask("GET", "/")[1]
         assert json.loads(ask("POST", "/api/start", "[]", **ours)[1])["counts"]["measures"] == 1
         assert ask("POST", "/api/trace", '["[Nothing]"]', **ours)[0] == 400
