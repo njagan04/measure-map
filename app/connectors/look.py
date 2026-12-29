@@ -44,6 +44,35 @@ def _plain(value):
         return None
 
 
+def _saved(value) -> str | None:
+    """A value saved in a filter, as text: 'North' -> North, datetime'2026-12-31T00:00:00' -> 2026-12-31."""
+    raw = _dig(value, "Literal", "Value")
+    if not isinstance(raw, str):
+        return None
+    if raw.startswith("datetime'"):
+        return raw[9:19]
+    if raw == "null":
+        return "(Blank)"
+    plain = _plain({"expr": value})
+    return raw.rstrip("DLM") if isinstance(plain, float) else str(plain) if plain is not None else None
+
+
+def _chosen(general) -> str | None:
+    """What a slicer was set to when the report was saved."""
+    saved = _dig(general, "filter", "filter") or _dig(general, "filter")
+    where = _dig(saved, "Where")
+    if not isinstance(where, list) or not where:
+        return None
+    values = _dig(where[0], "Condition", "In", "Values")
+    if len(where) > 1 or not isinstance(values, list) or len(values) != 1 or not isinstance(values[0], list):
+        return "Multiple selections"
+    names = _dig(where[0], "Annotations", "filterExpressionMetadata", "valueMap")  # a field parameter: how it is shown
+    if isinstance(names, list) and names and isinstance(name := _dig(names[0], "0"), str):
+        return name
+    texts = [_saved(v) for v in values[0]]
+    return ", ".join(texts) if texts and all(texts) else None
+
+
 def _colour(value):
     colour = _dig(value, "solid", "color")
     plain = _plain(colour)
@@ -69,6 +98,30 @@ def _properties(objects, name: str) -> dict:
     return out
 
 
+def _lines(objects) -> list | None:
+    """The text of a text box: per paragraph its alignment and its pieces, each with its own size and colour."""
+    out = []
+    paragraphs = _properties(objects, "general").get("paragraphs")
+    for paragraph in paragraphs if isinstance(paragraphs, list) else []:
+        pieces = []
+        runs = _dig(paragraph, "textRuns")
+        for run in runs if isinstance(runs, list) else []:
+            style = _dig(run, "textStyle") or {}
+            colour, size = _dig(style, "color"), re.match(r"([\d.]{1,5})(pt|px)$", str(_dig(style, "fontSize")))
+            pieces.append(
+                _said(
+                    text=str(_dig(run, "value") or ""),
+                    colour=colour if isinstance(colour, str) and _HEX.match(colour) else None,
+                    size=size[0] if size else None,
+                    bold=_dig(style, "fontWeight") == "bold" or None,
+                    italic=_dig(style, "fontStyle") == "italic" or None,
+                )
+            )
+        align = _dig(paragraph, "horizontalTextAlignment")
+        out.append(_said(align=align if align in ("center", "right") else None, runs=pieces))
+    return out or None
+
+
 def look_of(objects, container) -> dict:
     fill, line, text = (_properties(objects, k) for k in ("fill", "outline", "text"))
     title, back, border = (_properties(container, k) for k in ("title", "background", "border"))
@@ -85,6 +138,9 @@ def look_of(objects, container) -> dict:
         "colour": _colour(text.get("fontColor")) or _colour(label.get("color")),
         "size": _plain(text.get("fontSize")) or _plain(label.get("fontSize")),
         "align": _plain(text.get("horizontalAlignment")),
+        "bold": _plain(text.get("bold")),
+        "italic": _plain(text.get("italic")),
+        "lines": _lines(objects),
         "image": _image(_properties(objects, "general").get("imageUrl")),
         "mode": _plain(_properties(objects, "data").get("mode")),
         "title": _plain(title.get("show")),
@@ -146,6 +202,7 @@ def _chart_look(objects, container) -> dict:
             grid_width=_plain(at.get("gridlineThickness")),
         )
 
+    general, choice = (_properties(objects, k) for k in ("general", "selection"))
     legend, head, cells, header, items, title, pad = (
         *(_properties(objects, k) for k in ("legend", "columnHeaders", "values", "header", "items")),
         *(_properties(container, k) for k in ("title", "padding")),
@@ -175,7 +232,13 @@ def _chart_look(objects, container) -> dict:
             item_size=_plain(items.get("textSize")),
             item_colour=_colour(items.get("fontColor")),
             item_back_colour=_colour(items.get("background")),
-            one=_plain(_properties(objects, "selection").get("strictSingleSelect")),
+            back_colour=_colour(header.get("background")),
+            line_colour=_colour(general.get("outlineColor")),
+            item_space=_plain(items.get("padding")),
+            one=_plain(choice.get("strictSingleSelect")),
+            single=_plain(choice.get("singleSelect")),
+            across=_plain(general.get("orientation")) == 1 or None,
+            chosen=_chosen(general),
         ),
         "mood": _said(
             up_colour=_colour(mood.get("sentimentColorFavourable")),

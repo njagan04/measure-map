@@ -16,7 +16,7 @@ from pydantic import TypeAdapter
 
 from app.connectors.model_file import LoadedModel, load_model_file
 
-VERSION = 7  # raise it when the reader finds more, so saved entries are read again
+VERSION = 9  # raise it when the reader finds more, so saved entries are read again
 _MODEL = TypeAdapter(LoadedModel)
 
 

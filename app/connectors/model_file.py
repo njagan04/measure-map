@@ -385,6 +385,8 @@ _VISUAL_NAMES = {
     "multiRowCard": "Card",
     "slicer": "Slicer",
     "advancedSlicerVisual": "Slicer",
+    "listSlicer": "Slicer",
+    "textSlicer": "Slicer",
     "lineChart": "Line chart",
     "kpi": "KPI",
 }
