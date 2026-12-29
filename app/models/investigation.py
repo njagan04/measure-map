@@ -4,10 +4,11 @@ Everything else — snapshots, lineage, reconciliation, impact — feeds into
 one of these, and one of these is what gets saved so the same problem is
 never investigated from scratch twice (Section 52, 53).
 """
+
 from __future__ import annotations
 
 from enum import Enum
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -26,9 +27,11 @@ class InvestigationStatus(str, Enum):
 
 class EvidenceItem(BaseModel):
     evidence_id: str
-    kind: str  # "snapshot_value" | "filter_context" | "dax_definition" | "lineage_path" | "relationship" | "source_query"
+    kind: (
+        str  # "snapshot_value" | "filter_context" | "dax_definition" | "lineage_path" | "relationship" | "source_query"
+    )
     description: str
-    source_ref: Optional[str] = None   # id of the node/snapshot/query this evidence points to
+    source_ref: str | None = None  # id of the node/snapshot/query this evidence points to
     confidence: Confidence = Confidence.VERIFIED
     captured_at: str = Field(default_factory=lambda: utcnow().isoformat())
     payload: dict[str, Any] = Field(default_factory=dict)
@@ -37,17 +40,17 @@ class EvidenceItem(BaseModel):
 class Hypothesis(BaseModel):
     hypothesis_id: str
     description: str
-    supported: Optional[bool] = None  # None = not yet evaluated
+    supported: bool | None = None  # None = not yet evaluated
     confidence: Confidence = Confidence.UNKNOWN
     supporting_evidence_ids: list[str] = Field(default_factory=list)
     # Ranking detail (Section 18 / Module 6-7): competing explanations are
     # scored against each other rather than listed as equally likely.
     title: str = ""
     category: str = "general"
-    score: float = 0.0            # 0..1, higher = better supported by the data
+    score: float = 0.0  # 0..1, higher = better supported by the data
     facts: list[str] = Field(default_factory=list)
     suggested_action: str = ""
-    affected_amount: Optional[float] = None
+    affected_amount: float | None = None
 
 
 class Note(BaseModel):
@@ -67,20 +70,20 @@ class Investigation(BaseModel):
     investigation_id: str
     question: str
     status: InvestigationStatus = InvestigationStatus.OPEN
-    connection_id: Optional[str] = None
-    object_ids: list[str] = Field(default_factory=list)       # graph nodes in scope
+    connection_id: str | None = None
+    object_ids: list[str] = Field(default_factory=list)  # graph nodes in scope
     snapshot_ids: list[str] = Field(default_factory=list)
-    reconciliation_id: Optional[str] = None
+    reconciliation_id: str | None = None
     data_reconciliation_ids: list[str] = Field(default_factory=list)
     hypotheses: list[Hypothesis] = Field(default_factory=list)
     evidence: list[EvidenceItem] = Field(default_factory=list)
     findings: list[Finding] = Field(default_factory=list)
     confidence: Confidence = Confidence.UNKNOWN
-    lineage: Optional[LineagePath] = None
-    impact: Optional[ImpactResult] = None
+    lineage: LineagePath | None = None
+    impact: ImpactResult | None = None
     notes: list[Note] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
-    owner: Optional[str] = None
+    owner: str | None = None
     created_at: str = Field(default_factory=lambda: utcnow().isoformat())
     updated_at: str = Field(default_factory=lambda: utcnow().isoformat())
 

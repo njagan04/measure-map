@@ -11,10 +11,11 @@ report CAPABLE / PARTIALLY_CAPABLE / UNSUPPORTED / PERMISSION_DENIED /
 NOT_AVAILABLE (Section 34) rather than silently returning an empty list —
 silent emptiness is exactly the "false completeness" Section 35 forbids.
 """
+
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -79,9 +80,9 @@ class Measure(BaseModel):
     table_id: str
     depends_on_measure_ids: list[str] = Field(default_factory=list)
     depends_on_column_ids: list[str] = Field(default_factory=list)
-    depends_on_table_ids: list[str] = Field(default_factory=list)   # e.g. COUNTROWS(Sales)
-    display_folder: Optional[str] = None
-    description: Optional[str] = None
+    depends_on_table_ids: list[str] = Field(default_factory=list)  # e.g. COUNTROWS(Sales)
+    display_folder: str | None = None
+    description: str | None = None
     # How the dependencies were obtained — becomes the lineage edge's
     # confidence: "declared" (metadata said so) | "engine" (the model's own
     # dependency view, e.g. INFO.CALCDEPENDENCY) | "parsed" (read out of the
@@ -93,10 +94,10 @@ class Table(BaseModel):
     id: str
     model_id: str
     name: str
-    source_ref: Optional[str] = None
+    source_ref: str | None = None
     kind: str = "table"  # import | calculated | auto_date | measures | parameter | table
     hidden: bool = False
-    expression: Optional[str] = None           # Power Query M or calculated-table DAX
+    expression: str | None = None  # Power Query M or calculated-table DAX
     source_detail: dict[str, Any] = Field(default_factory=dict)
     depends_on_table_ids: list[str] = Field(default_factory=list)  # other queries / tables it's built from
     depends_on_column_ids: list[str] = Field(default_factory=list)
@@ -108,7 +109,7 @@ class Column(BaseModel):
     name: str
     data_type: str = "string"
     hidden: bool = False
-    expression: Optional[str] = None           # calculated column DAX
+    expression: str | None = None  # calculated column DAX
     depends_on_column_ids: list[str] = Field(default_factory=list)
     depends_on_measure_ids: list[str] = Field(default_factory=list)
 
@@ -116,13 +117,13 @@ class Column(BaseModel):
 class Relationship(BaseModel):
     id: str
     model_id: str
-    from_table_id: str        # the "many" side (or either side of a one-to-one)
+    from_table_id: str  # the "many" side (or either side of a one-to-one)
     from_column_id: str
-    to_table_id: str          # the "one" side
+    to_table_id: str  # the "one" side
     to_column_id: str
-    cross_filter_direction: str = "single"   # single | both
+    cross_filter_direction: str = "single"  # single | both
     is_active: bool = True
-    cardinality: Optional[str] = None         # many-to-one | one-to-one | many-to-many
+    cardinality: str | None = None  # many-to-one | one-to-one | many-to-many
 
     @property
     def from_column(self) -> str:
@@ -134,7 +135,7 @@ class Relationship(BaseModel):
 
 
 def _column_part(column_id: str) -> str:
-    return column_id[column_id.rindex("[") + 1:-1] if column_id.endswith("]") and "[" in column_id else column_id
+    return column_id[column_id.rindex("[") + 1 : -1] if column_id.endswith("]") and "[" in column_id else column_id
 
 
 def _cardinality_word(value: Any, default: str) -> str:
@@ -190,9 +191,12 @@ def make_relationship(
         fc, tc = tc, fc
     cross = str(cross_filter if cross_filter is not None else "").lower()
     return Relationship(
-        id=str(rel_id), model_id=model_id,
-        from_table_id=from_table, from_column_id=f"{from_table}[{from_column}]",
-        to_table_id=to_table, to_column_id=f"{to_table}[{to_column}]",
+        id=str(rel_id),
+        model_id=model_id,
+        from_table_id=from_table,
+        from_column_id=f"{from_table}[{from_column}]",
+        to_table_id=to_table,
+        to_column_id=f"{to_table}[{to_column}]",
         cross_filter_direction="both" if "both" in cross or cross == "2" else "single",
         is_active=_truthy(is_active),
         cardinality=f"{fc}-to-{tc}",
@@ -304,4 +308,4 @@ class BIConnector(ABC):
 
 def _short_name(name: str) -> str:
     name = str(name)
-    return name[name.rindex("[") + 1:-1] if name.endswith("]") and "[" in name else name
+    return name[name.rindex("[") + 1 : -1] if name.endswith("]") and "[" in name else name

@@ -2,17 +2,18 @@
 Understanding a Power BI file: upload it, then read its documentation,
 health check, measure explanations, table data and lineage.
 """
+
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from pydantic import BaseModel, Field
 
 from app import local
 from app.connectors.base import CapabilityError
-from app.engine.dax_explain import category, explain
 from app.engine.datasets import rows_from_query_result
+from app.engine.dax_explain import category, explain
 from app.services import recon_service
 from app.store.database import Store, get_store
 
@@ -28,11 +29,11 @@ def upload_model_file(file: UploadFile = File(...), store: Store = Depends(get_s
 
 
 class OpenLocalModel(BaseModel):
-    path: Optional[str] = Field(None, max_length=4096)  # none: ask with a file dialog on this computer
+    path: str | None = Field(None, max_length=4096)  # none: ask with a file dialog on this computer
 
 
 @router.post("/model-files/open")
-def open_local_model(req: OpenLocalModel, store: Store = Depends(get_store)) -> Optional[dict[str, Any]]:
+def open_local_model(req: OpenLocalModel, store: Store = Depends(get_store)) -> dict[str, Any] | None:
     """Open a Power BI file where it is, without copying it.
     Returns null when the person closes the file dialog."""
     if req.path and local.is_network_path(req.path):
@@ -51,8 +52,13 @@ def _open(store: Store, record) -> dict[str, Any]:
             store.remove_connection(connection_id)
         recon_service.delete_file(store, record.file_id, force=True)
         raise
-    return {"connection_id": connection_id, "file_id": record.file_id, "name": overview["name"],
-            "counts": overview["counts"], "warnings": warnings + overview["warnings"]}
+    return {
+        "connection_id": connection_id,
+        "file_id": record.file_id,
+        "name": overview["name"],
+        "counts": overview["counts"],
+        "warnings": warnings + overview["warnings"],
+    }
 
 
 @router.delete("/model-files/{connection_id}")
@@ -72,8 +78,9 @@ def model_overview(connection_id: str, store: Store = Depends(get_store)) -> dic
 
 
 @router.get("/connections/{connection_id}/table-data")
-def table_data(connection_id: str, table: str, limit: int = Query(100, ge=1, le=10_000),
-               store: Store = Depends(get_store)) -> dict[str, Any]:
+def table_data(
+    connection_id: str, table: str, limit: int = Query(100, ge=1, le=10_000), store: Store = Depends(get_store)
+) -> dict[str, Any]:
     connector = store.connector(connection_id)
     if not hasattr(connector, "get_table_data"):
         raise CapabilityError("This connection can't read table data directly.")
@@ -90,12 +97,19 @@ def explain_dax(body: dict[str, str]) -> dict[str, str]:
 
 
 @router.get("/model-files")
-def list_model_connections(store: Store = Depends(get_store)) -> list[dict[str, Optional[str]]]:
+def list_model_connections(store: Store = Depends(get_store)) -> list[dict[str, str | None]]:
     out = []
     files = {f.file_id: f for f in store.files.values()}
     for c in store.connection_records.values():
         if c.platform in ("pbix", "pbip"):
             f = files.get(c.file_ids[0]) if c.file_ids else None
-            out.append({"connection_id": c.id, "name": c.name, "platform": c.platform, "file_name": f.name if f else None,
-                        "last_synced_at": c.last_synced_at})
+            out.append(
+                {
+                    "connection_id": c.id,
+                    "name": c.name,
+                    "platform": c.platform,
+                    "file_name": f.name if f else None,
+                    "last_synced_at": c.last_synced_at,
+                }
+            )
     return out

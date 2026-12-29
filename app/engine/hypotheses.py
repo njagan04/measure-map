@@ -16,10 +16,11 @@ Rules, roughly in the order analysts check them:
   · sign convention · rounding · reclassification between categories
   · duplicate/granularity double counting · concentrated record changes
 """
+
 from __future__ import annotations
 
 import statistics
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING
 
 from app.engine.values import loose_key, normalize_key
 from app.models.graph import Confidence
@@ -29,21 +30,37 @@ if TYPE_CHECKING:
     from app.engine.data_reconciliation import SideStats
     from app.models.data_reconciliation import DataReconciliation, ResultRow
 
-_SCALES = {1000.0: "thousands", 1_000_000.0: "millions", 100.0: "hundreds (or pence vs pounds)",
-           0.001: "thousands", 0.000001: "millions", 0.01: "hundredths (or pounds vs pence)"}
+_SCALES = {
+    1000.0: "thousands",
+    1_000_000.0: "millions",
+    100.0: "hundreds (or pence vs pounds)",
+    0.001: "thousands",
+    0.000001: "millions",
+    0.01: "hundredths (or pounds vs pence)",
+}
 
 
 def _money(x: float) -> str:
     return f"{x:,.2f}"
 
 
-def generate(result: "DataReconciliation", left: "SideStats", right: "SideStats") -> list[Hypothesis]:
+def generate(result: DataReconciliation, left: SideStats, right: SideStats) -> list[Hypothesis]:
     if not result.value_summaries:
         return []
     ctx = _Context(result, left, right)
     found: list[Hypothesis] = []
-    for rule in (_no_difference, _missing_rows, _period_cutoff, _key_format, _scale_factor, _sign_flip,
-                 _rounding, _reclassification, _duplicates, _concentrated):
+    for rule in (
+        _no_difference,
+        _missing_rows,
+        _period_cutoff,
+        _key_format,
+        _scale_factor,
+        _sign_flip,
+        _rounding,
+        _reclassification,
+        _duplicates,
+        _concentrated,
+    ):
         h = rule(ctx)
         if h:
             found.append(h)
@@ -54,7 +71,7 @@ def generate(result: "DataReconciliation", left: "SideStats", right: "SideStats"
 
 
 class _Context:
-    def __init__(self, result: "DataReconciliation", left: "SideStats", right: "SideStats"):
+    def __init__(self, result: DataReconciliation, left: SideStats, right: SideStats):
         self.result = result
         self.left = left
         self.right = right
@@ -70,15 +87,23 @@ class _Context:
         self.tol = result.config.value_columns[0]
         self.key_format_pairs = _loose_pairs(self.only_left, self.only_right)
 
-    def key_text(self, row: "ResultRow") -> str:
+    def key_text(self, row: ResultRow) -> str:
         return " / ".join(str(v) for v in row.keys.values()) or "All rows"
 
     def share_of_variance(self, amount: float) -> float:
         return abs(amount) / self.abs_var if self.abs_var > 1e-9 else 0.0
 
 
-def _h(title: str, description: str, category: str, score: float, confidence: Confidence, facts: list[str],
-       action: str, amount: Optional[float] = None) -> Hypothesis:
+def _h(
+    title: str,
+    description: str,
+    category: str,
+    score: float,
+    confidence: Confidence,
+    facts: list[str],
+    action: str,
+    amount: float | None = None,
+) -> Hypothesis:
     return Hypothesis(
         hypothesis_id="",
         title=title,
@@ -94,20 +119,22 @@ def _h(title: str, description: str, category: str, score: float, confidence: Co
 
 
 # ----------------------------------------------------------------- rules
-def _no_difference(ctx: _Context) -> Optional[Hypothesis]:
+def _no_difference(ctx: _Context) -> Hypothesis | None:
     if ctx.result.status != "MATCHED" or not ctx.result.summary.total_keys:
         return None
     s = ctx.result.summary
     return _h(
         "Sources agree",
         f"All {s.total_keys} key(s) match within tolerance across every compared value column.",
-        "agreement", 1.0, Confidence.VERIFIED,
+        "agreement",
+        1.0,
+        Confidence.VERIFIED,
         [f"{vs.label}: {_money(vs.total_left)} vs {_money(vs.total_right)}" for vs in ctx.result.value_summaries],
         "No action needed. Save this as a template to re-run it next period.",
     )
 
 
-def _missing_rows(ctx: _Context) -> Optional[Hypothesis]:
+def _missing_rows(ctx: _Context) -> Hypothesis | None:
     if not ctx.only_left and not ctx.only_right:
         return None
     b = ctx.primary.bridge
@@ -115,11 +142,15 @@ def _missing_rows(ctx: _Context) -> Optional[Hypothesis]:
     share = ctx.share_of_variance(missing_total)
     facts = []
     if ctx.only_left:
-        facts.append(f"{len(ctx.only_left)} key(s) only in {ctx.result.left_name}, worth {_money(-b.missing_from_right)} "
-                     f"(e.g. {', '.join(ctx.key_text(r) for r in ctx.only_left[:3])}).")
+        facts.append(
+            f"{len(ctx.only_left)} key(s) only in {ctx.result.left_name}, worth {_money(-b.missing_from_right)} "
+            f"(e.g. {', '.join(ctx.key_text(r) for r in ctx.only_left[:3])})."
+        )
     if ctx.only_right:
-        facts.append(f"{len(ctx.only_right)} key(s) only in {ctx.result.right_name}, worth {_money(b.missing_from_left)} "
-                     f"(e.g. {', '.join(ctx.key_text(r) for r in ctx.only_right[:3])}).")
+        facts.append(
+            f"{len(ctx.only_right)} key(s) only in {ctx.result.right_name}, worth {_money(b.missing_from_left)} "
+            f"(e.g. {', '.join(ctx.key_text(r) for r in ctx.only_right[:3])})."
+        )
 
     scope = _scope_dimension(ctx)
     if scope:
@@ -133,19 +164,22 @@ def _missing_rows(ctx: _Context) -> Optional[Hypothesis]:
         "Part of the difference comes from records that exist on one side but not the other — typically a "
         "report/visual filter, a different scope (entity, region, period), a late-loaded batch, or an "
         "unmapped code.",
-        "missing_rows", score, Confidence.VERIFIED if explained_fully else Confidence.INFERRED, facts,
+        "missing_rows",
+        score,
+        Confidence.VERIFIED if explained_fully else Confidence.INFERRED,
+        facts,
         "Check the visual/page filters and the Excel extract's selection criteria for the members listed; "
         "confirm whether the missing records should be in scope.",
         missing_total,
     )
 
 
-def _scope_dimension(ctx: _Context) -> Optional[str]:
+def _scope_dimension(ctx: _Context) -> str | None:
     """If every missing row shares a member that never appears on the other
     side (e.g. Region = North), that member is out of scope there."""
     if len(ctx.key_labels) < 2:
         return None
-    for side_rows, side_status, side_name, other_name in (
+    for side_rows, side_status, _side_name, other_name in (
         (ctx.only_right, "ONLY_RIGHT", ctx.result.right_name, ctx.result.left_name),
         (ctx.only_left, "ONLY_LEFT", ctx.result.left_name, ctx.result.right_name),
     ):
@@ -165,14 +199,16 @@ def _scope_dimension(ctx: _Context) -> Optional[str]:
     return None
 
 
-def _period_cutoff(ctx: _Context) -> Optional[Hypothesis]:
+def _period_cutoff(ctx: _Context) -> Hypothesis | None:
     dim = _period_dimension(ctx)
     if not dim:
         return None
     label, ordered = dim
     latest = ordered[-1]
-    for side_rows, side_name, other_name in ((ctx.only_left, ctx.result.left_name, ctx.result.right_name),
-                                             (ctx.only_right, ctx.result.right_name, ctx.result.left_name)):
+    for side_rows, side_name, other_name in (
+        (ctx.only_left, ctx.result.left_name, ctx.result.right_name),
+        (ctx.only_right, ctx.result.right_name, ctx.result.left_name),
+    ):
         if not side_rows:
             continue
         periods = {normalize_key(r.keys.get(label)) for r in side_rows}
@@ -182,9 +218,13 @@ def _period_cutoff(ctx: _Context) -> Optional[Hypothesis]:
                 f"Cut-off / refresh timing: latest {label} missing from {other_name}",
                 f"Every row missing from {other_name} belongs to the most recent {label} ({latest}). "
                 f"{other_name} was probably extracted or refreshed before that period's data landed.",
-                "timing", 0.55 + 0.4 * ctx.share_of_variance(amount), Confidence.INFERRED,
-                [f"{len(side_rows)} row(s) for {label} = {latest} exist only in {side_name}.",
-                 f"Worth {_money(amount)} of the variance."],
+                "timing",
+                0.55 + 0.4 * ctx.share_of_variance(amount),
+                Confidence.INFERRED,
+                [
+                    f"{len(side_rows)} row(s) for {label} = {latest} exist only in {side_name}.",
+                    f"Worth {_money(amount)} of the variance.",
+                ],
                 f"Compare the refresh time of the dataset/semantic model with the Excel extract time, then re-run "
                 f"after both include {latest} (or filter both to the same closed period).",
                 amount,
@@ -192,10 +232,12 @@ def _period_cutoff(ctx: _Context) -> Optional[Hypothesis]:
     return None
 
 
-def _period_dimension(ctx: _Context) -> Optional[tuple[str, list[str]]]:
+def _period_dimension(ctx: _Context) -> tuple[str, list[str]] | None:
     for label in ctx.key_labels:
-        values = sorted({normalize_key(r.keys.get(label)) for r in ctx.rows if r.keys.get(label) not in (None, "")},
-                        key=_period_order)
+        values = sorted(
+            {normalize_key(r.keys.get(label)) for r in ctx.rows if r.keys.get(label) not in (None, "")},
+            key=_period_order,
+        )
         if len(values) < 2:
             continue
         lowered = label.lower()
@@ -220,9 +262,26 @@ def _loose_pairs(only_left: list, only_right: list) -> list[tuple]:
     return pairs
 
 
-_MONTH_INDEX = {m: i for i, m in enumerate(
-    ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
-     "december"], start=1)}
+_MONTH_INDEX = {
+    m: i
+    for i, m in enumerate(
+        [
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+        ],
+        start=1,
+    )
+}
 
 
 def _period_order(value: str) -> tuple:
@@ -235,7 +294,7 @@ def _period_order(value: str) -> tuple:
         return (1, 0.0, value)
 
 
-def _key_format(ctx: _Context) -> Optional[Hypothesis]:
+def _key_format(ctx: _Context) -> Hypothesis | None:
     pairs = ctx.key_format_pairs
     if not pairs:
         return None
@@ -246,8 +305,13 @@ def _key_format(ctx: _Context) -> Optional[Hypothesis]:
         "Key formatting mismatch (leading zeros, punctuation, spacing)",
         f"{len(pairs)} key(s) that look unmatched are the same record written differently in each source, so "
         "they appear as 'missing' on both sides.",
-        "key_format", 0.55 + 0.4 * ratio, Confidence.VERIFIED if ratio >= 0.9 else Confidence.INFERRED,
-        [f"'{ctx.key_text(l)}' ({ctx.result.left_name}) ≈ '{ctx.key_text(rr)}' ({ctx.result.right_name})" for l, rr in pairs[:5]],
+        "key_format",
+        0.55 + 0.4 * ratio,
+        Confidence.VERIFIED if ratio >= 0.9 else Confidence.INFERRED,
+        [
+            f"'{ctx.key_text(l)}' ({ctx.result.left_name}) ≈ '{ctx.key_text(rr)}' ({ctx.result.right_name})"
+            for l, rr in pairs[:5]
+        ],
         "Standardise the key (e.g. strip leading zeros / punctuation) in the source, or add a rename/cleanup "
         "transform before comparing.",
         amount,
@@ -263,7 +327,7 @@ def _ratios(ctx: _Context) -> list[float]:
     return out
 
 
-def _scale_factor(ctx: _Context) -> Optional[Hypothesis]:
+def _scale_factor(ctx: _Context) -> Hypothesis | None:
     ratios = _ratios(ctx)
     if len(ratios) < 3 or not ctx.mismatched:  # one or two rows can't show a consistent factor
         return None
@@ -281,9 +345,13 @@ def _scale_factor(ctx: _Context) -> Optional[Hypothesis]:
                 f"Unit mismatch: one source is in {name}",
                 f"{side} values are consistently ~{factor:,.0f}× {other} values — the same numbers expressed in "
                 "different units.",
-                "units", 0.6 + 0.35 * consistent, Confidence.VERIFIED if consistent >= 0.95 else Confidence.INFERRED,
-                [f"Median ratio {ctx.result.right_name}/{ctx.result.left_name} = {median:,.4f} across {len(ratios)} matched rows "
-                 f"({consistent:.0%} within 1%)."],
+                "units",
+                0.6 + 0.35 * consistent,
+                Confidence.VERIFIED if consistent >= 0.95 else Confidence.INFERRED,
+                [
+                    f"Median ratio {ctx.result.right_name}/{ctx.result.left_name} = {median:,.4f} across {len(ratios)} matched rows "
+                    f"({consistent:.0%} within 1%)."
+                ],
                 f"Set {fix} = {factor:g} in the reconciliation config (or fix the display units) and re-run.",
                 ctx.total_var,
             )
@@ -291,18 +359,25 @@ def _scale_factor(ctx: _Context) -> Optional[Hypothesis]:
         f"Consistent factor of {median:.4f} between sources",
         "Values differ by the same percentage on most rows — typical of a currency conversion, a VAT/tax "
         "inclusion difference, or an allocation rate applied on one side only.",
-        "factor", 0.5 + 0.35 * consistent, Confidence.INFERRED,
+        "factor",
+        0.5 + 0.35 * consistent,
+        Confidence.INFERRED,
         [f"{consistent:.0%} of {len(ratios)} matched rows have ratio ≈ {median:.4f} ({(median - 1) * 100:+.2f}%)."],
         "Check exchange rates, tax treatment and allocation logic in the measure definition vs the Excel formula.",
         ctx.total_var,
     )
 
 
-def _sign_flip(ctx: _Context) -> Optional[Hypothesis]:
+def _sign_flip(ctx: _Context) -> Hypothesis | None:
     if not ctx.mismatched:
         return None
-    flipped = [r for r in ctx.mismatched if r.cells[0].left and r.cells[0].right
-               and abs(r.cells[0].left + r.cells[0].right) <= max(0.01, abs(r.cells[0].left) * 0.001)]
+    flipped = [
+        r
+        for r in ctx.mismatched
+        if r.cells[0].left
+        and r.cells[0].right
+        and abs(r.cells[0].left + r.cells[0].right) <= max(0.01, abs(r.cells[0].left) * 0.001)
+    ]
     if not flipped:
         return None
     ratio = len(flipped) / len(ctx.mismatched)
@@ -310,7 +385,9 @@ def _sign_flip(ctx: _Context) -> Optional[Hypothesis]:
     return _h(
         "Sign convention differs (credits vs debits)",
         f"{len(flipped)} mismatched row(s) have the same magnitude with opposite signs.",
-        "sign", 0.45 + 0.5 * ratio, Confidence.VERIFIED if ratio >= 0.9 else Confidence.INFERRED,
+        "sign",
+        0.45 + 0.5 * ratio,
+        Confidence.VERIFIED if ratio >= 0.9 else Confidence.INFERRED,
         [f"{ctx.key_text(r)}: {_money(r.cells[0].left)} vs {_money(r.cells[0].right)}" for r in flipped[:5]],
         "Align the sign convention (e.g. multiply one side by -1 using scale_left/scale_right = -1, or fix the "
         "measure).",
@@ -318,14 +395,14 @@ def _sign_flip(ctx: _Context) -> Optional[Hypothesis]:
     )
 
 
-def _rounded_to(a: float, b: float) -> Optional[int]:
+def _rounded_to(a: float, b: float) -> int | None:
     """Smallest power of ten k such that one value is the other rounded to
     10^k (half-up, like Excel's ROUND — Python's round() is banker's).
     Large relative gaps (1499 vs 1000, 100 vs 0) are never 'rounding'."""
     if a == 0 or b == 0:
         return None
     for k in range(-2, 4):
-        unit = 10.0 ** k
+        unit = 10.0**k
         if unit > 1 and abs(a - b) > 0.05 * max(abs(a), abs(b)):
             continue  # rounding to tens or more only explains small relative gaps
         for exact, rounded in ((a, b), (b, a)):
@@ -335,7 +412,7 @@ def _rounded_to(a: float, b: float) -> Optional[int]:
     return None
 
 
-def _rounding(ctx: _Context) -> Optional[Hypothesis]:
+def _rounding(ctx: _Context) -> Hypothesis | None:
     if not ctx.mismatched:
         return None
     levels = []
@@ -354,15 +431,22 @@ def _rounding(ctx: _Context) -> Optional[Hypothesis]:
         "Rounding / display precision",
         f"Every value mismatch ({len(levels)}) is explained by one source rounding to the nearest {unit:g} "
         "— e.g. a visual formatted without decimals, or ROUND in the Excel formula.",
-        "rounding", 0.8 if fine else 0.55, Confidence.VERIFIED if fine else Confidence.INFERRED,
-        [f"Largest difference on a matched row: {_money(biggest)} (rounding to {unit:g}).",
-         *[f"{ctx.key_text(r)}: {_money(r.cells[0].left)} vs {_money(r.cells[0].right)}" for r in ctx.mismatched[:3]]],
+        "rounding",
+        0.8 if fine else 0.55,
+        Confidence.VERIFIED if fine else Confidence.INFERRED,
+        [
+            f"Largest difference on a matched row: {_money(biggest)} (rounding to {unit:g}).",
+            *[
+                f"{ctx.key_text(r)}: {_money(r.cells[0].left)} vs {_money(r.cells[0].right)}"
+                for r in ctx.mismatched[:3]
+            ],
+        ],
         f"If this precision is acceptable, set tolerance_abs to {max(biggest, 0.01):,.2f} on this value column.",
         ctx.primary.bridge.value_differences,
     )
 
 
-def _reclassification(ctx: _Context) -> Optional[Hypothesis]:
+def _reclassification(ctx: _Context) -> Hypothesis | None:
     explained = {id(r) for pair in ctx.key_format_pairs for r in pair}
     one_left = [r for r in ctx.only_left if id(r) not in explained]
     one_right = [r for r in ctx.only_right if id(r) not in explained]
@@ -376,18 +460,24 @@ def _reclassification(ctx: _Context) -> Optional[Hypothesis]:
         "Reclassification between categories",
         "The grand totals agree but individual rows don't — amounts have moved between keys (a mapping or "
         "hierarchy change, a re-coded account, or a different allocation), rather than being lost.",
-        "reclassification", 0.8, Confidence.VERIFIED,
-        [f"Total difference {_money(ctx.total_var)}, but {_money(moved)} moved between rows.",
-         f"{len(ctx.mismatched)} mismatched and {len(one_left) + len(one_right)} one-sided key(s)."],
+        "reclassification",
+        0.8,
+        Confidence.VERIFIED,
+        [
+            f"Total difference {_money(ctx.total_var)}, but {_money(moved)} moved between rows.",
+            f"{len(ctx.mismatched)} mismatched and {len(one_left) + len(one_right)} one-sided key(s).",
+        ],
         "Compare the category mapping / hierarchy tables used by each source.",
         moved,
     )
 
 
-def _duplicates(ctx: _Context) -> Optional[Hypothesis]:
+def _duplicates(ctx: _Context) -> Hypothesis | None:
     if not ctx.result.config.key_columns:
         return None
-    sides = [(s, n) for s, n in ((ctx.left, ctx.result.left_name), (ctx.right, ctx.result.right_name)) if s.duplicate_rows]
+    sides = [
+        (s, n) for s, n in ((ctx.left, ctx.result.left_name), (ctx.right, ctx.result.right_name)) if s.duplicate_rows
+    ]
     if not sides:
         return None
     facts = [f"{n}: {s.duplicate_rows} extra row(s) shared a key and were aggregated." for s, n in sides]
@@ -400,13 +490,16 @@ def _duplicates(ctx: _Context) -> Optional[Hypothesis]:
         "Granularity difference or double counting",
         "One source has several rows per key. That's expected when it is more detailed (it gets summed), but if "
         "the same transaction appears twice it inflates the total.",
-        "duplicates", score, Confidence.INFERRED, facts,
+        "duplicates",
+        score,
+        Confidence.INFERRED,
+        facts,
         "Check whether the extra rows are genuine detail or duplicates (e.g. a join fan-out in the model or a "
         "copied block in the workbook).",
     )
 
 
-def _concentrated(ctx: _Context) -> Optional[Hypothesis]:
+def _concentrated(ctx: _Context) -> Hypothesis | None:
     if len(ctx.mismatched) < 1:
         return None
     value_var = sum(abs(r.cells[0].difference) for r in ctx.mismatched)
@@ -420,16 +513,20 @@ def _concentrated(ctx: _Context) -> Optional[Hypothesis]:
         f"Specific record{'s' if len(top) > 1 else ''} changed",
         f"{len(top)} key(s) account for {top_share:.0%} of the value differences on matched rows — look at these "
         "records rather than at the whole pipeline.",
-        "specific_records", 0.5 + 0.3 * top_share * ctx.share_of_variance(sum(r.cells[0].difference for r in top)),
+        "specific_records",
+        0.5 + 0.3 * top_share * ctx.share_of_variance(sum(r.cells[0].difference for r in top)),
         Confidence.VERIFIED,
-        [f"{ctx.key_text(r)}: {_money(r.cells[0].left or 0)} vs {_money(r.cells[0].right or 0)} "
-         f"({r.cells[0].difference:+,.2f})" for r in top],
+        [
+            f"{ctx.key_text(r)}: {_money(r.cells[0].left or 0)} vs {_money(r.cells[0].right or 0)} "
+            f"({r.cells[0].difference:+,.2f})"
+            for r in top
+        ],
         "Trace these records back to source (late adjustments, manual journals, overrides in Excel).",
         sum(r.cells[0].difference for r in top),
     )
 
 
-def _is_double(left: Optional[float], right: Optional[float]) -> bool:
+def _is_double(left: float | None, right: float | None) -> bool:
     if not left or not right:
         return False
     return abs(right / left - 2) < 0.01 or abs(left / right - 2) < 0.01

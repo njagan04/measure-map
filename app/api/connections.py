@@ -3,10 +3,11 @@ Opened dashboards and files: browsing their content (workspaces -> reports
 -> pages/tabs -> visuals), previewing a visual's data, and syncing the
 metadata graph used by lineage and impact analysis.
 """
+
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
@@ -14,18 +15,18 @@ from pydantic import BaseModel, Field
 from app.connectors.base import Page, Report, Visual, Workspace
 from app.connectors.registry import PLATFORMS, ConnectionRecord
 from app.engine.datasets import rows_from_query_result
-from app.models.snapshot import FilterContext
 from app.local import is_network_path
+from app.models.snapshot import FilterContext
 from app.store.database import Store, get_store
 
 router = APIRouter(tags=["connections"])
 
 
 class CreateConnectionRequest(BaseModel):
-    platform: str = "files"      # files | pbip
-    name: Optional[str] = None
-    workspace_id: Optional[str] = None
-    pbip_dir: Optional[str] = None
+    platform: str = "files"  # files | pbip
+    name: str | None = None
+    workspace_id: str | None = None
+    pbip_dir: str | None = None
     file_ids: list[str] = Field(default_factory=list)
     source_platform: str = "generic"
 
@@ -35,12 +36,12 @@ class ConnectionOut(BaseModel):
     name: str
     platform: str
     mode: str
-    workspace_id: Optional[str] = None
+    workspace_id: str | None = None
     file_ids: list[str] = Field(default_factory=list)
     source_platform: str = "generic"
-    pbip_dir: Optional[str] = None
+    pbip_dir: str | None = None
     synced_workspaces: list[str] = Field(default_factory=list)
-    last_synced_at: Optional[str] = None
+    last_synced_at: str | None = None
     created_at: str
 
 
@@ -69,14 +70,18 @@ def list_platforms() -> list[dict[str, Any]]:
 def create_connection(req: CreateConnectionRequest, store: Store = Depends(get_store)) -> ConnectionOut:
     platform = req.platform
     if platform not in {p["id"] for p in PLATFORMS}:
-        raise HTTPException(400, f"Unknown platform '{req.platform}'. Supported: {', '.join(p['id'] for p in PLATFORMS)}")
+        raise HTTPException(
+            400, f"Unknown platform '{req.platform}'. Supported: {', '.join(p['id'] for p in PLATFORMS)}"
+        )
     for file_id in req.file_ids:
         if file_id not in store.files:
             raise HTTPException(404, f"file {file_id} not found — upload it first")
     if platform == "files" and not req.file_ids:
         raise HTTPException(400, "An exported-files connection needs at least one uploaded file (file_ids).")
     if platform == "pbix":
-        raise HTTPException(400, "Power BI files are opened by uploading them: POST /model-files (Power BI models page).")
+        raise HTTPException(
+            400, "Power BI files are opened by uploading them: POST /model-files (Power BI models page)."
+        )
     if req.pbip_dir and is_network_path(req.pbip_dir):
         raise HTTPException(400, "Network folders can't be opened by path. Copy the project to this computer first.")
     if platform == "pbip" and not (req.pbip_dir and Path(req.pbip_dir).is_absolute() and Path(req.pbip_dir).is_dir()):
@@ -134,26 +139,32 @@ def connection_health(connection_id: str, store: Store = Depends(get_store)) -> 
     try:
         connector = store.connector(connection_id)
         caps = connector.capabilities()
-    except KeyError:
-        raise HTTPException(404, f"connection {connection_id} not found")
+    except KeyError as e:
+        raise HTTPException(404, f"connection {connection_id} not found") from e
     except Exception as e:  # noqa: BLE001 — health check must not raise
         return {"connection_id": connection_id, "reachable": False, "error": str(e)}
     try:
         workspaces = connector.get_workspaces()
-        return {"connection_id": connection_id, "reachable": True, "workspaces": len(workspaces),
-                "capabilities": caps.model_dump()}
+        return {
+            "connection_id": connection_id,
+            "reachable": True,
+            "workspaces": len(workspaces),
+            "capabilities": caps.model_dump(),
+        }
     except Exception as e:  # noqa: BLE001
         return {"connection_id": connection_id, "reachable": False, "error": str(e), "capabilities": caps.model_dump()}
 
 
 @router.post("/connections/{connection_id}/sync")
-def sync_connection(connection_id: str, workspace_id: Optional[str] = None, store: Store = Depends(get_store)) -> dict:
+def sync_connection(connection_id: str, workspace_id: str | None = None, store: Store = Depends(get_store)) -> dict:
     """Connect, extract metadata, normalize and build the canonical graph
     for one workspace (Epics 1-4). Lineage, impact and investigations read
     from the resulting graph."""
     record = store.connection_records[connection_id]
     if not workspace_id:
-        workspace_id = record.workspace_id or next(iter(w.id for w in store.connector(connection_id).get_workspaces()), None)
+        workspace_id = record.workspace_id or next(
+            iter(w.id for w in store.connector(connection_id).get_workspaces()), None
+        )
     if not workspace_id:
         raise HTTPException(400, "No workspace found to sync")
     graph, warnings = store.sync(connection_id, workspace_id)
@@ -177,7 +188,9 @@ def list_workspaces(connection_id: str, store: Store = Depends(get_store)) -> li
 
 
 @router.get("/connections/{connection_id}/reports", response_model=list[Report])
-def list_connection_reports(connection_id: str, workspace_id: Optional[str] = None, store: Store = Depends(get_store)) -> list[Report]:
+def list_connection_reports(
+    connection_id: str, workspace_id: str | None = None, store: Store = Depends(get_store)
+) -> list[Report]:
     connector = store.connector(connection_id)
     record = store.connection_records[connection_id]
     workspace_id = workspace_id or record.workspace_id or next(iter(w.id for w in connector.get_workspaces()), "")
@@ -190,7 +203,9 @@ def list_connection_pages(connection_id: str, report_id: str, store: Store = Dep
 
 
 @router.get("/connections/{connection_id}/reports/{report_id}/pages/{page_id}/visuals", response_model=list[Visual])
-def list_connection_visuals(connection_id: str, report_id: str, page_id: str, store: Store = Depends(get_store)) -> list[Visual]:
+def list_connection_visuals(
+    connection_id: str, report_id: str, page_id: str, store: Store = Depends(get_store)
+) -> list[Visual]:
     return store.connector(connection_id).get_visuals(report_id, page_id)
 
 

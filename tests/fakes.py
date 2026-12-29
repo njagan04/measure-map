@@ -1,4 +1,5 @@
 """Test double: MockConnector implements the connector interface from a local fixture file."""
+
 from __future__ import annotations
 
 import json
@@ -29,7 +30,7 @@ class MockConnector(BIConnector):
     platform_name = "powerbi"
 
     def __init__(self, fixture_path: Path = DEFAULT_FIXTURE):
-        with open(fixture_path, "r", encoding="utf-8") as f:
+        with open(fixture_path, encoding="utf-8") as f:
             self._data = json.load(f)
 
     def capabilities(self) -> ConnectorCapabilities:
@@ -52,11 +53,7 @@ class MockConnector(BIConnector):
         return [Page(**p) for p in self._data["pages"] if p["report_id"] == report_id]
 
     def get_visuals(self, report_id: str, page_id: str) -> list[Visual]:
-        return [
-            Visual(**v)
-            for v in self._data["visuals"]
-            if v["report_id"] == report_id and v["page_id"] == page_id
-        ]
+        return [Visual(**v) for v in self._data["visuals"] if v["report_id"] == report_id and v["page_id"] == page_id]
 
     def get_semantic_model(self, model_id: str) -> SemanticModel:
         for m in self._data["semantic_models"]:
@@ -96,7 +93,8 @@ class MockConnector(BIConnector):
         wanted = {f.field: {str(v) for v in f.values} for f in filters if f.values}
         index = {col: j for j, col in enumerate(columns)}
         rows = [
-            row for row in table["rows"]
+            row
+            for row in table["rows"]
             if all(str(row[index[field]]) in values for field, values in wanted.items() if field in index)
         ]
         return QueryResult(columns=columns, rows=rows)
@@ -111,9 +109,7 @@ class MockConnector(BIConnector):
     ) -> VisualSnapshot:
         visual = self._find_visual(report_id, page_id, visual_id)
         measure_id = visual["measure_ids"][0] if visual["measure_ids"] else None
-        measure_name = next(
-            (m["name"] for m in self._data["measures"] if m["id"] == measure_id), visual["title"]
-        )
+        measure_name = next((m["name"] for m in self._data["measures"] if m["id"] == measure_id), visual["title"])
         value = self._resolve_scripted_value(measure_id, filters)
         if value is None:
             value = self._value_from_visual_data(visual_id, measure_name, filters)

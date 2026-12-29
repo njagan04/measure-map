@@ -7,11 +7,11 @@ templates for the functions that make up most real-world measures
 intelligence, DIVIDE, IF/SWITCH, VAR/RETURN). Anything it doesn't know is
 described structurally rather than guessed.
 """
+
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Union
 
 from app.engine.dax import _TOKEN, strip_comments, tokenize
 
@@ -19,7 +19,7 @@ from app.engine.dax import _TOKEN, strip_comments, tokenize
 @dataclass
 class Call:
     name: str
-    args: list["Node"] = field(default_factory=list)
+    args: list[Node] = field(default_factory=list)
 
 
 @dataclass
@@ -27,7 +27,7 @@ class Raw:
     text: str
 
 
-Node = Union[Call, Raw]
+Node = Call | Raw
 
 _CALL_START = re.compile(r"^\s*([A-Za-z][A-Za-z0-9_.]*)\s*\(")
 
@@ -107,7 +107,7 @@ def _strip_parens(text: str) -> str:
             lo += 1
         while hi > lo and text[hi].isspace():
             hi -= 1
-    return text[lo:hi + 1]
+    return text[lo : hi + 1]
 
 
 def parse(text: str) -> Node:
@@ -117,26 +117,54 @@ def parse(text: str) -> Node:
         open_i = text.index("(", m.start(1))
         close_i = _matching_paren(text, open_i)
         if close_i == len(text) - 1:
-            inner = text[open_i + 1:close_i]
+            inner = text[open_i + 1 : close_i]
             args = [parse(a) for a in _split_top(inner)] if inner.strip() else []
             return Call(name=m.group(1).upper(), args=args)
     return Raw(text=text)
 
 
 # --------------------------------------------------------------- describe
-_AGG = {"SUM": "the total of", "AVERAGE": "the average of", "MIN": "the smallest", "MAX": "the largest",
-        "COUNT": "the number of values in", "COUNTA": "the number of non-blank values in",
-        "DISTINCTCOUNT": "the number of distinct values of", "COUNTBLANK": "the number of blanks in",
-        "MEDIAN": "the median of", "COUNTROWS": "the number of rows in", "DISTINCTCOUNTNOBLANK": "the number of distinct values of"}
-_ITER = {"SUMX": "the sum", "AVERAGEX": "the average", "MINX": "the minimum", "MAXX": "the maximum",
-         "COUNTX": "the count", "MEDIANX": "the median", "PRODUCTX": "the product", "CONCATENATEX": "the text list"}
+_AGG = {
+    "SUM": "the total of",
+    "AVERAGE": "the average of",
+    "MIN": "the smallest",
+    "MAX": "the largest",
+    "COUNT": "the number of values in",
+    "COUNTA": "the number of non-blank values in",
+    "DISTINCTCOUNT": "the number of distinct values of",
+    "COUNTBLANK": "the number of blanks in",
+    "MEDIAN": "the median of",
+    "COUNTROWS": "the number of rows in",
+    "DISTINCTCOUNTNOBLANK": "the number of distinct values of",
+}
+_ITER = {
+    "SUMX": "the sum",
+    "AVERAGEX": "the average",
+    "MINX": "the minimum",
+    "MAXX": "the maximum",
+    "COUNTX": "the count",
+    "MEDIANX": "the median",
+    "PRODUCTX": "the product",
+    "CONCATENATEX": "the text list",
+}
 _TOTALS = {"TOTALYTD": "year to date", "TOTALMTD": "month to date", "TOTALQTD": "quarter to date"}
-_PERIODS = {"DATESYTD": "year to date", "DATESMTD": "month to date", "DATESQTD": "quarter to date",
-            "SAMEPERIODLASTYEAR": "the same period last year", "PREVIOUSMONTH": "the previous month",
-            "PREVIOUSYEAR": "the previous year", "PREVIOUSQUARTER": "the previous quarter", "PREVIOUSDAY": "the previous day",
-            "NEXTMONTH": "the next month", "NEXTYEAR": "the next year", "NEXTQUARTER": "the next quarter",
-            "STARTOFMONTH": "the first day of the month", "ENDOFMONTH": "the last day of the month",
-            "STARTOFYEAR": "the first day of the year", "ENDOFYEAR": "the last day of the year"}
+_PERIODS = {
+    "DATESYTD": "year to date",
+    "DATESMTD": "month to date",
+    "DATESQTD": "quarter to date",
+    "SAMEPERIODLASTYEAR": "the same period last year",
+    "PREVIOUSMONTH": "the previous month",
+    "PREVIOUSYEAR": "the previous year",
+    "PREVIOUSQUARTER": "the previous quarter",
+    "PREVIOUSDAY": "the previous day",
+    "NEXTMONTH": "the next month",
+    "NEXTYEAR": "the next year",
+    "NEXTQUARTER": "the next quarter",
+    "STARTOFMONTH": "the first day of the month",
+    "ENDOFMONTH": "the last day of the month",
+    "STARTOFYEAR": "the first day of the year",
+    "ENDOFYEAR": "the last day of the year",
+}
 
 
 def _short(text: str, n: int = 90) -> str:
@@ -167,7 +195,9 @@ def describe(node: Node, depth: int = 0) -> str:
         return f"{d(0)} divided by {d(1)} ({fallback} when {d(1)} is zero)"
     if n == "CALCULATE" and a:
         filters = [describe(x, depth + 1) for x in a[1:]]
-        return d(0) + (f", with {'; '.join(_filter_text(f) for f in filters)}" if filters else " (in the current filter context)")
+        return d(0) + (
+            f", with {'; '.join(_filter_text(f) for f in filters)}" if filters else " (in the current filter context)"
+        )
     if n == "CALCULATETABLE" and a:
         return f"the table {d(0)}" + (f" with {'; '.join(describe(x, depth + 1) for x in a[1:])}" if len(a) > 1 else "")
     if n in _TOTALS and len(a) >= 2:
@@ -184,12 +214,14 @@ def describe(node: Node, depth: int = 0) -> str:
         return f"dates between {d(1)} and {d(2)}"
     if n == "FILTER" and len(a) >= 2:
         return f"rows of {t(0)} where {d(1)}"
-    if n in ("ALL", "REMOVEFILTERS") :
+    if n in ("ALL", "REMOVEFILTERS"):
         return f"ignoring filters on {', '.join(describe(x, depth + 1) for x in a) or 'everything'}"
     if n == "ALLEXCEPT" and a:
         return f"ignoring all filters on {d(0)} except {', '.join(describe(x, depth + 1) for x in a[1:])}"
     if n == "ALLSELECTED":
-        return f"respecting only the user's selections on {', '.join(describe(x, depth + 1) for x in a) or 'the visual'}"
+        return (
+            f"respecting only the user's selections on {', '.join(describe(x, depth + 1) for x in a) or 'the visual'}"
+        )
     if n == "KEEPFILTERS" and a:
         return f"keeping existing filters and adding {d(0)}"
     if n == "USERELATIONSHIP" and len(a) >= 2:
@@ -207,8 +239,12 @@ def describe(node: Node, depth: int = 0) -> str:
     if n == "SELECTEDVALUE" and a:
         return f"the single selected {d(0)}" + (f" (or {d(1)} when none or several are selected)" if len(a) > 1 else "")
     if n in ("HASONEVALUE", "ISFILTERED", "ISCROSSFILTERED", "ISINSCOPE") and a:
-        return {"HASONEVALUE": "exactly one", "ISFILTERED": "a filter on", "ISCROSSFILTERED": "a cross-filter on",
-                "ISINSCOPE": "the visual grouping by"}[n] + f" {d(0)}"
+        return {
+            "HASONEVALUE": "exactly one",
+            "ISFILTERED": "a filter on",
+            "ISCROSSFILTERED": "a cross-filter on",
+            "ISINSCOPE": "the visual grouping by",
+        }[n] + f" {d(0)}"
     if n == "RELATED" and a:
         return f"the related {d(0)}"
     if n == "LOOKUPVALUE" and a:
@@ -269,14 +305,14 @@ def _var_blocks(text: str) -> tuple[list[tuple[str, str]], str] | None:
     if not toks or toks[0][0] != "word" or toks[0][1].upper() != "VAR":
         return None
     depth, nested, starts, ret = 0, 0, [], None
-    for i, (kind, value, pos) in enumerate(toks):
+    for i, (kind, value, _pos) in enumerate(toks):
         if kind == "other" and value in "({":
             depth += 1
         elif kind == "other" and value in ")}":
             depth -= 1
         elif kind == "word" and depth == 0 and value.upper() == "VAR":
             if i and toks[i - 1][1] == "=":
-                nested += 1          # VAR a = VAR b = .. RETURN b: an inner block
+                nested += 1  # VAR a = VAR b = .. RETURN b: an inner block
             elif not nested:
                 starts.append(i)
         elif kind == "word" and depth == 0 and value.upper() == "RETURN":
@@ -291,13 +327,18 @@ def _var_blocks(text: str) -> tuple[list[tuple[str, str]], str] | None:
     for n, s in enumerate(starts):
         end = toks[starts[n + 1]][2] if n + 1 < len(starts) else toks[ret][2]
         if s + 2 < len(toks) and toks[s + 1][0] == "word" and toks[s + 2][1] == "=":
-            variables.append((toks[s + 1][1], text[toks[s + 2][2] + 1:end].strip()))
-    return variables, text[toks[ret][2] + len(toks[ret][1]):].strip()
+            variables.append((toks[s + 1][1], text[toks[s + 2][2] + 1 : end].strip()))
+    return variables, text[toks[ret][2] + len(toks[ret][1]) :].strip()
 
 
 def _filter_text(text: str) -> str:
-    return text if text.startswith(("ignoring", "respecting", "keeping", "using", "the ", "shifted", "rows of", "dates", "changing")) \
+    return (
+        text
+        if text.startswith(
+            ("ignoring", "respecting", "keeping", "using", "the ", "shifted", "rows of", "dates", "changing")
+        )
         else f"only where {text}"
+    )
 
 
 def explain(expression: str) -> str:

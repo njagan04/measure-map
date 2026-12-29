@@ -5,13 +5,15 @@ Every object is stored as a JSON document keyed by (collection, id): the
 pydantic models *are* the schema, so no route or engine code touches SQL.
 The lineage graph is not stored; it is rebuilt from the model on first use.
 """
+
 from __future__ import annotations
 
 import os
 import sqlite3
 import threading
+from collections.abc import Callable, Iterator
 from pathlib import Path
-from typing import Callable, Generic, Iterator, Optional, Type, TypeVar
+from typing import Generic, TypeVar
 
 from pydantic import BaseModel, Field
 
@@ -48,8 +50,11 @@ def release_memory() -> None:
     except (OSError, AttributeError):
         pass
 
-READ_FAILED = ("Reading this Power BI file failed twice, most likely because the computer ran out of memory. "
-               "Close other programs, delete this dashboard and open the file again.")
+
+READ_FAILED = (
+    "Reading this Power BI file failed twice, most likely because the computer ran out of memory. "
+    "Close other programs, delete this dashboard and open the file again."
+)
 
 
 class FileRecord(BaseModel):
@@ -57,16 +62,17 @@ class FileRecord(BaseModel):
     name: str
     stored_as: str
     size: int
-    content_type: Optional[str] = None
+    content_type: str | None = None
     kind: str = "table"  # table (Excel/CSV) | model (Power BI file)
     sheets: list[dict] = Field(default_factory=list)
     uploaded_at: str = Field(default_factory=lambda: utcnow().isoformat())
-    source_path: Optional[str] = None  # opened where it is on this computer: the person's own file, never deleted
+    source_path: str | None = None  # opened where it is on this computer: the person's own file, never deleted
 
 
 class ModelSnapshot(BaseModel):
     """What was read from a Power BI file (model, report, first rows of each
     table), so the app never has to read — or keep — the file again."""
+
     connection_id: str
     data: dict
     saved_at: str = Field(default_factory=lambda: utcnow().isoformat())
@@ -90,14 +96,18 @@ class SqliteDocumentDB:
 
     def put(self, collection: str, doc_id: str, data: str) -> None:
         with self._lock:
-            self._conn.execute("INSERT INTO documents (collection, id, created_at, data) VALUES (?, ?, ?, ?) "
-                               "ON CONFLICT(collection, id) DO UPDATE SET data = excluded.data",
-                               (collection, doc_id, utcnow().isoformat(), data))
+            self._conn.execute(
+                "INSERT INTO documents (collection, id, created_at, data) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(collection, id) DO UPDATE SET data = excluded.data",
+                (collection, doc_id, utcnow().isoformat(), data),
+            )
             self._conn.commit()
 
-    def get(self, collection: str, doc_id: str) -> Optional[str]:
+    def get(self, collection: str, doc_id: str) -> str | None:
         with self._lock:
-            row = self._conn.execute("SELECT data FROM documents WHERE collection = ? AND id = ?", (collection, doc_id)).fetchone()
+            row = self._conn.execute(
+                "SELECT data FROM documents WHERE collection = ? AND id = ?", (collection, doc_id)
+            ).fetchone()
         return row[0] if row else None
 
     def delete(self, collection: str, doc_id: str) -> bool:
@@ -108,20 +118,26 @@ class SqliteDocumentDB:
 
     def all(self, collection: str) -> list[tuple[str, str]]:
         with self._lock:
-            return self._conn.execute("SELECT id, data FROM documents WHERE collection = ? ORDER BY created_at DESC, rowid DESC",
-                                      (collection,)).fetchall()
+            return self._conn.execute(
+                "SELECT id, data FROM documents WHERE collection = ? ORDER BY created_at DESC, rowid DESC",
+                (collection,),
+            ).fetchall()
 
     def count(self, collection: str) -> int:
         with self._lock:
-            return self._conn.execute("SELECT COUNT(*) FROM documents WHERE collection = ?", (collection,)).fetchone()[0]
+            return self._conn.execute("SELECT COUNT(*) FROM documents WHERE collection = ?", (collection,)).fetchone()[
+                0
+            ]
 
-    def update(self, collection: str, doc_id: str, change: Callable[[str], str]) -> Optional[str]:
+    def update(self, collection: str, doc_id: str, change: Callable[[str], str]) -> str | None:
         with self._lock:
             raw = self.get(collection, doc_id)
             if raw is None:
                 return None
             new = change(raw)
-            self._conn.execute("UPDATE documents SET data = ? WHERE collection = ? AND id = ?", (new, collection, doc_id))
+            self._conn.execute(
+                "UPDATE documents SET data = ? WHERE collection = ? AND id = ?", (new, collection, doc_id)
+            )
             self._conn.commit()
             return new
 
@@ -143,11 +159,11 @@ class Collection(Generic[M]):
     """dict-like access to the documents in one collection.
     Objects are copies: after mutating one, assign it back to save it."""
 
-    def __init__(self, db: SqliteDocumentDB, name: str, model: Type[M], label: Optional[str] = None):
+    def __init__(self, db: SqliteDocumentDB, name: str, model: type[M], label: str | None = None):
         self.db, self.name, self.model = db, name, model
         self.label = label or name.rstrip("s").replace("_", " ")
 
-    def get(self, doc_id: str, default: Optional[M] = None) -> Optional[M]:
+    def get(self, doc_id: str, default: M | None = None) -> M | None:
         raw = self.db.get(self.name, doc_id)
         return self.model.model_validate_json(raw) if raw is not None else default
 
@@ -198,7 +214,7 @@ class Collection(Generic[M]):
 
 
 class Store:
-    def __init__(self, data_dir: Optional[str] = None, db_path: Optional[str] = None):
+    def __init__(self, data_dir: str | None = None, db_path: str | None = None):
         self.data_dir = Path(data_dir or default_data_dir()).resolve()
         self.upload_dir = self.data_dir / "uploads"
         self.export_dir = self.data_dir / "exports"
@@ -261,8 +277,9 @@ class Store:
             if connection_id not in self._connectors:
                 record = self.connection_records[connection_id]
                 snap = self.model_snapshots.get(connection_id) if record.platform == "pbix" else None
-                self._connectors[connection_id] = build_connector(record, self.resolve_file,
-                                                                  snapshot=snap.data if snap else None)
+                self._connectors[connection_id] = build_connector(
+                    record, self.resolve_file, snapshot=snap.data if snap else None
+                )
             return self._connectors[connection_id]
 
     MAX_READ_ATTEMPTS = 2
@@ -276,7 +293,9 @@ class Store:
                 # after two of those, stop instead of crashing on every page that asks
                 if record.read_attempts >= self.MAX_READ_ATTEMPTS:
                     raise CapabilityError(READ_FAILED)
-                self.connection_records.update(connection_id, lambda r: setattr(r, "read_attempts", r.read_attempts + 1))
+                self.connection_records.update(
+                    connection_id, lambda r: setattr(r, "read_attempts", r.read_attempts + 1)
+                )
             connector = self.connector(connection_id)
             graph = GraphStore()
             warnings = build_full_graph(graph, connector, workspace_id)
@@ -291,13 +310,20 @@ class Store:
 
             record = self.connection_records.update(connection_id, mark)
             # a Power BI file read for the first time: save what was read (older dashboards too)
-            if record.platform == "pbix" and connection_id not in self.model_snapshots and hasattr(connector, "snapshot"):
+            if (
+                record.platform == "pbix"
+                and connection_id not in self.model_snapshots
+                and hasattr(connector, "snapshot")
+            ):
                 # a file opened in place is still there: its table rows are read when somebody asks for them
                 in_place = any((f := self.files.get(i)) and f.source_path for i in record.file_ids)
-                self.model_snapshots[connection_id] = ModelSnapshot(connection_id=connection_id,
-                                                                    data=connector.snapshot(previews=not in_place))
+                self.model_snapshots[connection_id] = ModelSnapshot(
+                    connection_id=connection_id, data=connector.snapshot(previews=not in_place)
+                )
                 if in_place:
-                    with self._lock:  # free the unpacked model (GBs of temporary disk): from now on work from the snapshot
+                    with (
+                        self._lock
+                    ):  # free the unpacked model (GBs of temporary disk): from now on work from the snapshot
                         _close(self._connectors.pop(connection_id, None))
                     release_memory()
             return graph, warnings
@@ -334,7 +360,9 @@ class Store:
             record = self.connection_records[connection_id]
             graph = self.graph_for(connection_id)
             connector = self.connector(connection_id)
-            reports = connector.get_reports(record.synced_workspaces[0] if record.synced_workspaces else (record.workspace_id or ""))
+            reports = connector.get_reports(
+                record.synced_workspaces[0] if record.synced_workspaces else (record.workspace_id or "")
+            )
             model_id = reports[0].model_id if reports else ""
             result = build_overview(connector, graph, model_id, record.name)
             result["connection_id"] = connection_id
@@ -349,13 +377,15 @@ class Store:
         if record.source_path:
             path = Path(record.source_path)
             if not path.is_file():
-                raise CapabilityError(f"{record.name} isn't at {path} any more. What was read from it still works; "
-                                      "open the file again to read its table rows.")
+                raise CapabilityError(
+                    f"{record.name} isn't at {path} any more. What was read from it still works; "
+                    "open the file again to read its table rows."
+                )
             return record.name, path
         return record.name, self.upload_dir / record.stored_as
 
 
-_store: Optional[Store] = None
+_store: Store | None = None
 _store_lock = threading.Lock()
 
 
@@ -367,7 +397,7 @@ def get_store() -> Store:
         return _store
 
 
-def reset_store(data_dir: Optional[str] = None) -> Store:
+def reset_store(data_dir: str | None = None) -> Store:
     """Tests / tooling: start from a fresh data directory."""
     global _store
     with _store_lock:

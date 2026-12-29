@@ -1,6 +1,7 @@
 """Regression tests for defects found in the full-codebase review: number
 parsing, file reading, reconciliation edge cases, Excel export safety,
 storage/API consistency and the interactive lineage graph."""
+
 from __future__ import annotations
 
 import threading
@@ -29,16 +30,37 @@ SAMPLES = ROOT / "samples"
 
 
 def _ds(name, columns, rows):
-    return build_dataset(name, name, DatasetSpec(kind="inline", name=name), columns, [dict(zip(columns, r)) for r in rows])
+    return build_dataset(
+        name, name, DatasetSpec(kind="inline", name=name), columns, [dict(zip(columns, r)) for r in rows]
+    )
 
 
 # ------------------------------------------------------------------ values
-@pytest.mark.parametrize("raw, expected", [
-    ("1.234,56", 1234.56), ("€ 1.234,56", 1234.56), ("1,5", 1.5), ("1 234,56", 1234.56), ("1\u202f234", 1234),
-    ("£(1,234)", -1234), ("-(1,000)", -1000), ("\u22121,234", -1234), ("1,234 CR", -1234), ("1,234 DR", 1234),
-    ("1,234", 1234), ("1.234.567", 1234567), ("1,23,456", 123456), ("3,6M", 3.6e6), ("12.5%", 0.125),
-    ("1e309", None), ("1e99999999", None), ("9" * 400, None), ("n/a", None), ("–", None),
-])
+@pytest.mark.parametrize(
+    "raw, expected",
+    [
+        ("1.234,56", 1234.56),
+        ("€ 1.234,56", 1234.56),
+        ("1,5", 1.5),
+        ("1 234,56", 1234.56),
+        ("1\u202f234", 1234),
+        ("£(1,234)", -1234),
+        ("-(1,000)", -1000),
+        ("\u22121,234", -1234),
+        ("1,234 CR", -1234),
+        ("1,234 DR", 1234),
+        ("1,234", 1234),
+        ("1.234.567", 1234567),
+        ("1,23,456", 123456),
+        ("3,6M", 3.6e6),
+        ("12.5%", 0.125),
+        ("1e309", None),
+        ("1e99999999", None),
+        ("9" * 400, None),
+        ("n/a", None),
+        ("–", None),
+    ],
+)
 def test_number_formats(raw, expected):
     got = parse_number(raw)
     assert (got is None and expected is None) or got == pytest.approx(expected)
@@ -46,6 +68,7 @@ def test_number_formats(raw, expected):
 
 def test_decimal_keys_meet_ints():
     from decimal import Decimal
+
     assert normalize_key(Decimal("2025.0")) == normalize_key(2025) == "2025"
 
 
@@ -82,12 +105,26 @@ def test_merged_title_vertical_merge_and_two_level_header(tmp_path):
     ws.append(["Pump", 100, 120])
     wb.save(tmp_path / "two.xlsx")
     t = read_table(tmp_path / "two.xlsx")
-    assert t.columns == ["Product", "Sales 2024", "Sales 2025"] and t.rows == [{"Product": "Pump", "Sales 2024": 100, "Sales 2025": 120}]
+    assert t.columns == ["Product", "Sales 2024", "Sales 2025"] and t.rows == [
+        {"Product": "Pump", "Sales 2024": 100, "Sales 2025": 120}
+    ]
 
 
 def test_total_rows_anywhere_but_not_company_names():
-    grid = [["Region", "Product", "Value"], ["North", "A", 100], ["North Total", None, 100], ["Total SA", "C", 5],
-            ["Grand Total", None, 105], ["South", "Total", 1], ["A", "B", 3, ], ["Result", None, 9]]
+    grid = [
+        ["Region", "Product", "Value"],
+        ["North", "A", 100],
+        ["North Total", None, 100],
+        ["Total SA", "C", 5],
+        ["Grand Total", None, 105],
+        ["South", "Total", 1],
+        [
+            "A",
+            "B",
+            3,
+        ],
+        ["Result", None, 9],
+    ]
     t = parse_table(grid)
     assert [r["Region"] for r in t.rows] == ["North", "Total SA", "A"]
     assert "'North Total'" in t.warnings[-1]
@@ -105,14 +142,21 @@ def test_query_columns_with_the_same_short_name_are_kept_apart():
 
 def test_rename_onto_an_existing_column_is_refused():
     with pytest.raises(ValueError, match="duplicate"):
-        build_dataset("x", "x", DatasetSpec(kind="inline", transforms=[Transform(op="rename", mapping={"Amt": "Amount"})]),
-                      ["Amt", "Amount"], [{"Amt": 1, "Amount": 2}])
+        build_dataset(
+            "x",
+            "x",
+            DatasetSpec(kind="inline", transforms=[Transform(op="rename", mapping={"Amt": "Amount"})]),
+            ["Amt", "Amount"],
+            [{"Amt": 1, "Amount": 2}],
+        )
 
 
 # ---------------------------------------------------------- reconciliation
 def _cfg(key=True, tol=0.0):
-    return ReconciliationConfig(key_columns=[ColumnPair(left="K", right="K")] if key else [],
-                                value_columns=[ValueComparison(left="V", right="V", tolerance_abs=tol)])
+    return ReconciliationConfig(
+        key_columns=[ColumnPair(left="K", right="K")] if key else [],
+        value_columns=[ValueComparison(left="V", right="V", tolerance_abs=tol)],
+    )
 
 
 def test_nothing_compared_is_not_agreement():
@@ -128,17 +172,26 @@ def test_float_drift_is_not_a_mismatch():
 
 
 def test_excel_style_rounding_and_numeric_period_order():
-    rec = reconcile_datasets(_ds("L", ["K", "V"], [["a", 2.5], ["b", 1234.5]]), _ds("R", ["K", "V"], [["a", 3], ["b", 1235]]), _cfg(), "R1")
+    rec = reconcile_datasets(
+        _ds("L", ["K", "V"], [["a", 2.5], ["b", 1234.5]]), _ds("R", ["K", "V"], [["a", 3], ["b", 1235]]), _cfg(), "R1"
+    )
     assert any(h.category == "rounding" for h in rec.hypotheses)
     months = [[m, 10] for m in range(1, 13)]
-    rec = reconcile_datasets(_ds("L", ["Month", "V"], months), _ds("R", ["Month", "V"], [r for r in months if r[0] != 9]),
-                             ReconciliationConfig(key_columns=[ColumnPair(left="Month", right="Month")],
-                                                  value_columns=[ValueComparison(left="V", right="V")]), "R2")
+    rec = reconcile_datasets(
+        _ds("L", ["Month", "V"], months),
+        _ds("R", ["Month", "V"], [r for r in months if r[0] != 9]),
+        ReconciliationConfig(
+            key_columns=[ColumnPair(left="Month", right="Month")], value_columns=[ValueComparison(left="V", right="V")]
+        ),
+        "R2",
+    )
     assert not any(h.category == "timing" for h in rec.hypotheses)  # month 9 isn't the latest
 
 
 def test_key_format_amount_has_the_same_sign_as_the_variance():
-    rec = reconcile_datasets(_ds("L", ["K", "V"], [["00123", 100], ["x", 5]]), _ds("R", ["K", "V"], [["123", 90], ["x", 5]]), _cfg(), "R1")
+    rec = reconcile_datasets(
+        _ds("L", ["K", "V"], [["00123", 100], ["x", 5]]), _ds("R", ["K", "V"], [["123", 90], ["x", 5]]), _cfg(), "R1"
+    )
     kf = next(h for h in rec.hypotheses if h.category == "key_format")
     assert kf.affected_amount == pytest.approx(rec.value_summaries[0].difference) == pytest.approx(-10)
     assert not any(h.category == "reclassification" for h in rec.hypotheses)
@@ -147,14 +200,22 @@ def test_key_format_amount_has_the_same_sign_as_the_variance():
 def test_value_like_names_are_values_and_unique_ids_are_keys():
     left = _ds("L", ["Region", "Customer Count", "Account Balance"], [["N", 10, 500], ["S", 12, 700]])
     m = suggest_mapping(left, left)
-    assert [k.left for k in m.key_columns] == ["Region"] and {v.left for v in m.value_columns} == {"Customer Count", "Account Balance"}
+    assert [k.left for k in m.key_columns] == ["Region"] and {v.left for v in m.value_columns} == {
+        "Customer Count",
+        "Account Balance",
+    }
     ids = _ds("L", ["Invoice", "Amount"], [[10001 + i, 5.5 * i] for i in range(30)])
     m = suggest_mapping(ids, ids)
     assert [k.left for k in m.key_columns] == ["Invoice"] and [v.left for v in m.value_columns] == ["Amount"]
 
 
 def test_export_survives_control_characters_and_never_writes_formulas(tmp_path):
-    rec = reconcile_datasets(_ds("L", ["K", "V"], [["bad\x07key", 1], ["=1+1", 2]]), _ds("R", ["K", "V"], [["bad\x07key", 2], ["=1+1", 2]]), _cfg(), "R1")
+    rec = reconcile_datasets(
+        _ds("L", ["K", "V"], [["bad\x07key", 1], ["=1+1", 2]]),
+        _ds("R", ["K", "V"], [["bad\x07key", 2], ["=1+1", 2]]),
+        _cfg(),
+        "R1",
+    )
     path = tmp_path / "x.xlsx"
     export_data_reconciliation(rec, str(path))
     cells = [c for ws in load_workbook(path).worksheets for row in ws.iter_rows() for c in row]
@@ -189,8 +250,14 @@ def test_deletes_clean_up_references_and_template_remembers_new_file(client):
     a, b = _upload(client, "tableau_sales_by_region.csv"), _upload(client, "finance_sales_by_region.xlsx")
     left = client.post("/datasets", json={"kind": "file", "file_id": a}).json()
     right = client.post("/datasets", json={"kind": "file", "file_id": b}).json()
-    rec = client.post("/recon/run", json={"left_dataset_id": left["dataset_id"], "right_dataset_id": right["dataset_id"],
-                                          "create_investigation": True}).json()["reconciliation"]
+    rec = client.post(
+        "/recon/run",
+        json={
+            "left_dataset_id": left["dataset_id"],
+            "right_dataset_id": right["dataset_id"],
+            "create_investigation": True,
+        },
+    ).json()["reconciliation"]
     tpl = client.post(f"/recon/{rec['reconciliation_id']}/save-template", json={"name": "Sales"}).json()
     newer = _upload(client, "finance_sales_by_region.xlsx")
     client.post(f"/recon-templates/{tpl['definition_id']}/run", json={"right_file_id": newer})
@@ -201,22 +268,36 @@ def test_deletes_clean_up_references_and_template_remembers_new_file(client):
     assert client.get(f"/recon/{rec['reconciliation_id']}").json()["reconciliation"]["investigation_id"] is None
     assert client.delete(f"/recon/{rec['reconciliation_id']}").status_code == 200
     assert rec["reconciliation_id"] not in client.get(f"/recon-templates/{tpl['definition_id']}").json()["run_ids"]
-    assert client.get("/recon/DREC9999").status_code == 404 and "not found" in client.get("/recon/DREC9999").json()["detail"]
+    assert (
+        client.get("/recon/DREC9999").status_code == 404
+        and "not found" in client.get("/recon/DREC9999").json()["detail"]
+    )
 
 
 def test_concurrent_notes_are_all_kept(client, mock_connection):
     inv = client.post("/investigations", json={"question": "why?"}).json()
-    threads = [threading.Thread(target=lambda i=i: client.post(f"/investigations/{inv['investigation_id']}/notes", json={"text": f"n{i}"}))
-               for i in range(8)]
+    threads = [
+        threading.Thread(
+            target=lambda i=i: client.post(f"/investigations/{inv['investigation_id']}/notes", json={"text": f"n{i}"})
+        )
+        for i in range(8)
+    ]
     [t.start() for t in threads]
     [t.join() for t in threads]
     assert len(client.get(f"/investigations/{inv['investigation_id']}").json()["notes"]) == 8
 
 
 def test_investigation_graph_targets_are_validated(client, mock_connection):
-    assert client.post("/investigations", json={"question": "q", "connection_id": "CONN9999", "lineage_root_id": "x"}).status_code == 404
+    assert (
+        client.post(
+            "/investigations", json={"question": "q", "connection_id": "CONN9999", "lineage_root_id": "x"}
+        ).status_code
+        == 404
+    )
     client.post(f"/connections/{mock_connection}/sync", params={"workspace_id": "WS001"})
-    r = client.post("/investigations", json={"question": "q", "connection_id": mock_connection, "lineage_root_id": "nope"})
+    r = client.post(
+        "/investigations", json={"question": "q", "connection_id": mock_connection, "lineage_root_id": "nope"}
+    )
     assert r.status_code == 404
 
 
@@ -228,7 +309,9 @@ def test_bounds_on_paging(client):
 def test_neighborhood_levels_counts_and_expansion(client):
     graph = GraphStore()
     build_full_graph(graph, MockConnector(), "WS001")
-    measure = next(n for n in graph.all_nodes() if n.type.value == "MEASURE" and graph.incoming(n.id) and graph.outgoing(n.id))
+    measure = next(
+        n for n in graph.all_nodes() if n.type.value == "MEASURE" and graph.incoming(n.id) and graph.outgoing(n.id)
+    )
     g = neighborhood(graph, measure.id, up=1, down=1)
     levels = {n["id"]: n["level"] for n in g["nodes"]}
     assert levels[measure.id] == 0 and min(levels.values()) == -1 and max(levels.values()) >= 1
@@ -237,15 +320,27 @@ def test_neighborhood_levels_counts_and_expansion(client):
     deeper = neighborhood(graph, measure.id, up=4, down=0)
     assert len(deeper["nodes"]) >= len([n for n in g["nodes"] if n["level"] <= 0])
 
-    pb = client.post("/connections", json={"platform": "pbip", "pbip_dir": str(ROOT / "fixtures" / "sample_pbip")}).json()
+    pb = client.post(
+        "/connections", json={"platform": "pbip", "pbip_dir": str(ROOT / "fixtures" / "sample_pbip")}
+    ).json()
     client.post(f"/connections/{pb['id']}/sync")
-    r = client.get(f"/connections/{pb['id']}/lineage-graph", params={"node_id": "stock_value_table", "up": 3, "down": 1})
+    r = client.get(
+        f"/connections/{pb['id']}/lineage-graph", params={"node_id": "stock_value_table", "up": 3, "down": 1}
+    )
     assert r.status_code == 200 and r.json()["nodes"] and r.json()["edges"]
     one = r.json()["nodes"][-1]
-    e = client.get(f"/connections/{pb['id']}/lineage-graph/expand", params={"node_id": one["id"], "direction": "up", "level": one["level"]})
+    e = client.get(
+        f"/connections/{pb['id']}/lineage-graph/expand",
+        params={"node_id": one["id"], "direction": "up", "level": one["level"]},
+    )
     assert e.status_code == 200
     assert client.get(f"/connections/{pb['id']}/lineage-graph", params={"node_id": "nope"}).status_code == 404
-    assert client.get(f"/connections/{pb['id']}/lineage-graph", params={"node_id": "stock_value_table", "up": 99}).status_code == 422
+    assert (
+        client.get(
+            f"/connections/{pb['id']}/lineage-graph", params={"node_id": "stock_value_table", "up": 99}
+        ).status_code
+        == 422
+    )
 
 
 def test_root_hands_over_to_the_web_app(client):

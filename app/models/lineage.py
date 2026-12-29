@@ -18,11 +18,11 @@ class LineageStep(BaseModel):
 class LineagePath(BaseModel):
     root_id: str
     steps: list[LineageStep] = Field(default_factory=list)
-    coverage_pct: float = 100.0   # share of dependency edges that resolve to a known node
+    coverage_pct: float = 100.0  # share of dependency edges that resolve to a known node
     gaps: list[str] = Field(default_factory=list)
     overall_confidence: Confidence = Confidence.VERIFIED
     untraced_sources: list[str] = Field(default_factory=list)  # data sources whose own upstream (ETL) isn't traced
-    truncated: bool = False       # the walk hit max_depth before running out of edges
+    truncated: bool = False  # the walk hit max_depth before running out of edges
 
     def as_chain_strings(self) -> list[str]:
         """'Visual -> Measure -> {Column A, Column B} -> Table', one entry per

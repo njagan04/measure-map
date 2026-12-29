@@ -10,10 +10,11 @@ of change it is.
     "£28,228 variance" into "price rises added £X, lower quantities took
     away £Y".
 """
+
 from __future__ import annotations
 
 from collections import defaultdict
-from typing import Any, Optional
+from typing import Any
 
 from app.engine.values import normalize_key, parse_number
 from app.models.data_reconciliation import (
@@ -26,8 +27,9 @@ from app.models.data_reconciliation import (
 from app.models.dataset import Dataset
 
 
-def dimension_drivers(rows: list[ResultRow], key_labels: list[str], value_index: int, value_label: str,
-                      top_n: int = 10) -> list[DimensionDrivers]:
+def dimension_drivers(
+    rows: list[ResultRow], key_labels: list[str], value_index: int, value_label: str, top_n: int = 10
+) -> list[DimensionDrivers]:
     out = []
     for label in key_labels:
         totals: dict[str, float] = defaultdict(float)
@@ -47,14 +49,22 @@ def dimension_drivers(rows: list[ResultRow], key_labels: list[str], value_index:
         if len(totals) == 1 and len(key_labels) > 1:
             continue  # one member (e.g. a single month) explains nothing
         members = sorted(totals.items(), key=lambda kv: abs(kv[1]), reverse=True)[:top_n]
-        out.append(DimensionDrivers(
-            dimension=label,
-            value_label=value_label,
-            members=[
-                DriverMember(member=shown[m] or "(blank)", difference=d, share_pct=round(100 * abs(d) / abs_total, 2), rows=counts[m])
-                for m, d in members if abs(d) > 1e-9
-            ],
-        ))
+        out.append(
+            DimensionDrivers(
+                dimension=label,
+                value_label=value_label,
+                members=[
+                    DriverMember(
+                        member=shown[m] or "(blank)",
+                        difference=d,
+                        share_pct=round(100 * abs(d) / abs_total, 2),
+                        rows=counts[m],
+                    )
+                    for m, d in members
+                    if abs(d) > 1e-9
+                ],
+            )
+        )
     return out
 
 
@@ -63,8 +73,8 @@ def rate_volume(
     dataset_b: Dataset,
     key_columns: list[str],
     volume_column: str,
-    rate_column: Optional[str] = None,
-    value_column: Optional[str] = None,
+    rate_column: str | None = None,
+    value_column: str | None = None,
 ) -> RateVolumeResult:
     """Decompose value_b - value_a into rate, volume and interaction effects
     per key. Supply either rate_column or value_column (rate is then
@@ -77,8 +87,10 @@ def rate_volume(
         if missing:
             raise ValueError(f"{ds.name} is missing column(s): {', '.join(missing)}")
 
-    a, b = _rate_volume_groups(dataset_a, key_columns, volume_column, rate_column, value_column), \
-        _rate_volume_groups(dataset_b, key_columns, volume_column, rate_column, value_column)
+    a, b = (
+        _rate_volume_groups(dataset_a, key_columns, volume_column, rate_column, value_column),
+        _rate_volume_groups(dataset_b, key_columns, volume_column, rate_column, value_column),
+    )
 
     lines = []
     for key in list(a) + [k for k in b if k not in a]:
@@ -123,8 +135,9 @@ def rate_volume(
     return result
 
 
-def _rate_volume_groups(ds: Dataset, keys: list[str], volume_col: str, rate_col: Optional[str],
-                        value_col: Optional[str]) -> dict[tuple, dict[str, Any]]:
+def _rate_volume_groups(
+    ds: Dataset, keys: list[str], volume_col: str, rate_col: str | None, value_col: str | None
+) -> dict[tuple, dict[str, Any]]:
     groups: dict[tuple, dict[str, Any]] = {}
     for row in ds.rows:
         key = tuple(normalize_key(row.get(k)) for k in keys)
@@ -133,7 +146,9 @@ def _rate_volume_groups(ds: Dataset, keys: list[str], volume_col: str, rate_col:
             value = parse_number(row.get(value_col)) or 0.0
         else:
             value = (parse_number(row.get(rate_col)) or 0.0) * volume
-        g = groups.setdefault(key, {"label": " / ".join(str(row.get(k)) for k in keys) or "All", "volume": 0.0, "value": 0.0})
+        g = groups.setdefault(
+            key, {"label": " / ".join(str(row.get(k)) for k in keys) or "All", "volume": 0.0, "value": 0.0}
+        )
         g["volume"] += volume
         g["value"] += value
     return groups

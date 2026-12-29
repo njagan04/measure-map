@@ -14,11 +14,11 @@ of uploaded exports as a workspace:
 So the full reconcile / investigate loop is available on day one for
 platforms without an API connector, and for users without API access.
 """
+
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
 
 from app.connectors.base import (
     BIConnector,
@@ -64,8 +64,10 @@ class FileExportConnector(BIConnector):
             pbip_tmdl=CapabilityStatus.NOT_AVAILABLE,
             visual_export=CapabilityStatus.CAPABLE,
             visual_data=CapabilityStatus.CAPABLE,
-            notes=["Exported files carry the data but not the calculation logic — lineage stops at the exported "
-                   "columns. Connect the platform's API (or a PBIP project) for measure-level lineage."],
+            notes=[
+                "Exported files carry the data but not the calculation logic — lineage stops at the exported "
+                "columns. Connect the platform's API (or a PBIP project) for measure-level lineage."
+            ],
         )
 
     def _file(self, file_id: str) -> ExportFile:
@@ -83,34 +85,59 @@ class FileExportConnector(BIConnector):
         return [Workspace(id=WORKSPACE_ID, name="Uploaded exports")]
 
     def get_reports(self, workspace_id: str) -> list[Report]:
-        return [Report(id=f.file_id, name=f.name, workspace_id=WORKSPACE_ID, model_id=f.file_id) for f in self.files.values()]
+        return [
+            Report(id=f.file_id, name=f.name, workspace_id=WORKSPACE_ID, model_id=f.file_id)
+            for f in self.files.values()
+        ]
 
     def get_pages(self, report_id: str) -> list[Page]:
-        return [Page(id=self._page_id(report_id, s.name), report_id=report_id, name=s.name)
-                for s in list_sheets(self._file(report_id).path)]
+        return [
+            Page(id=self._page_id(report_id, s.name), report_id=report_id, name=s.name)
+            for s in list_sheets(self._file(report_id).path)
+        ]
 
     def get_visuals(self, report_id: str, page_id: str) -> list[Visual]:
         sheet = self._sheet(report_id, page_id)
         table = self._table(report_id, sheet)
         numeric = [c for c in table.columns if infer_dtype([r.get(c) for r in table.rows[:500]]) == "number"]
-        return [Visual(
-            id=self._visual_id(report_id, sheet), report_id=report_id, page_id=self._page_id(report_id, sheet),
-            title=sheet, visual_type="table", measure_ids=[self._column_id(report_id, sheet, c) for c in numeric],
-        )]
+        return [
+            Visual(
+                id=self._visual_id(report_id, sheet),
+                report_id=report_id,
+                page_id=self._page_id(report_id, sheet),
+                title=sheet,
+                visual_type="table",
+                measure_ids=[self._column_id(report_id, sheet, c) for c in numeric],
+            )
+        ]
 
     def get_semantic_model(self, model_id: str) -> SemanticModel:
         return SemanticModel(id=model_id, name=self._file(model_id).name, workspace_id=WORKSPACE_ID)
 
     def get_tables(self, model_id: str) -> list[Table]:
         f = self._file(model_id)
-        return [Table(id=self._table_id(model_id, s.name), model_id=model_id, name=s.name, source_ref=f"file://{f.name}#{s.name}")
-                for s in list_sheets(f.path)]
+        return [
+            Table(
+                id=self._table_id(model_id, s.name),
+                model_id=model_id,
+                name=s.name,
+                source_ref=f"file://{f.name}#{s.name}",
+            )
+            for s in list_sheets(f.path)
+        ]
 
     def get_columns(self, model_id: str, table_id: str) -> list[Column]:
         sheet = table_id.split("::", 1)[1]
         table = self._table(model_id, sheet)
-        return [Column(id=self._column_id(model_id, sheet, c), table_id=table_id, name=c,
-                       data_type=infer_dtype([r.get(c) for r in table.rows[:500]])) for c in table.columns]
+        return [
+            Column(
+                id=self._column_id(model_id, sheet, c),
+                table_id=table_id,
+                name=c,
+                data_type=infer_dtype([r.get(c) for r in table.rows[:500]]),
+            )
+            for c in table.columns
+        ]
 
     def get_measures(self, model_id: str) -> list[Measure]:
         return []  # exports contain results, not calculation logic
@@ -121,7 +148,9 @@ class FileExportConnector(BIConnector):
     def execute_query(self, model_id: str, dax_query: str) -> QueryResult:
         raise CapabilityError("Exported files can't be queried — pick a tab instead.")
 
-    def get_visual_data(self, report_id: str, page_id: str, visual_id: str, filters: list[FilterContext]) -> QueryResult:
+    def get_visual_data(
+        self, report_id: str, page_id: str, visual_id: str, filters: list[FilterContext]
+    ) -> QueryResult:
         page_id = self._sheet(report_id, page_id)
         table = self._table(report_id, page_id)
         rows = table.rows
@@ -156,7 +185,7 @@ class FileExportConnector(BIConnector):
         prefix = f"{file_id}::"
         for suffix in ("::page", "::table"):
             if page_id.startswith(prefix) and page_id.endswith(suffix) and len(page_id) > len(prefix) + len(suffix):
-                return page_id[len(prefix):-len(suffix)]
+                return page_id[len(prefix) : -len(suffix)]
         return page_id
 
     @classmethod
@@ -164,9 +193,9 @@ class FileExportConnector(BIConnector):
         return f"{cls._table_id(file_id, sheet)}[{column}]"
 
 
-def _match_column(field: str, columns: list[str]) -> Optional[str]:
+def _match_column(field: str, columns: list[str]) -> str | None:
     """'Calendar[Year]' or 'Year' -> the column called Year (case-insensitive)."""
-    name = field[field.rindex("[") + 1:-1] if field.endswith("]") and "[" in field else field
+    name = field[field.rindex("[") + 1 : -1] if field.endswith("]") and "[" in field else field
     for c in columns:
         if c.lower() == name.lower():
             return c

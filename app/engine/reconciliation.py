@@ -3,6 +3,7 @@ Reconciliation engine (Section 14, Module 3). Answers spec Question 2:
 "Why is this number different?" — the product must investigate the
 variance, not just report that one exists.
 """
+
 from __future__ import annotations
 
 from app.models.graph import Confidence

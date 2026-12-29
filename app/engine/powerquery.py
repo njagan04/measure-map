@@ -12,17 +12,20 @@ it tells us, without running anything:
   - what was done to it on the way in (filtered rows, removed columns,
     merged, grouped, ...), in plain English.
 """
+
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Optional
 
 CONNECTORS = {
-    "Sql.Database": "SQL Server", "Sql.Databases": "SQL Server",
+    "Sql.Database": "SQL Server",
+    "Sql.Databases": "SQL Server",
     "AzureSQL.Database": "Azure SQL",
     "Snowflake.Databases": "Snowflake",
-    "Databricks.Catalogs": "Databricks", "Databricks.Contents": "Databricks", "DatabricksMultiCloud.Catalogs": "Databricks",
+    "Databricks.Catalogs": "Databricks",
+    "Databricks.Contents": "Databricks",
+    "DatabricksMultiCloud.Catalogs": "Databricks",
     "GoogleBigQuery.Database": "BigQuery",
     "AmazonRedshift.Database": "Redshift",
     "Oracle.Database": "Oracle",
@@ -30,22 +33,36 @@ CONNECTORS = {
     "MySQL.Database": "MySQL",
     "Teradata.Database": "Teradata",
     "SapHana.Database": "SAP HANA",
-    "Odbc.DataSource": "ODBC", "Odbc.Query": "ODBC", "OleDb.DataSource": "OLE DB",
-    "AnalysisServices.Database": "Analysis Services", "AnalysisServices.Databases": "Analysis Services",
+    "Odbc.DataSource": "ODBC",
+    "Odbc.Query": "ODBC",
+    "OleDb.DataSource": "OLE DB",
+    "AnalysisServices.Database": "Analysis Services",
+    "AnalysisServices.Databases": "Analysis Services",
     "Excel.Workbook": "Excel",
     "Csv.Document": "CSV / text file",
     "Json.Document": "JSON",
     "Xml.Tables": "XML",
-    "Folder.Files": "Folder", "Folder.Contents": "Folder",
-    "SharePoint.Files": "SharePoint", "SharePoint.Contents": "SharePoint", "SharePoint.Tables": "SharePoint list",
+    "Folder.Files": "Folder",
+    "Folder.Contents": "Folder",
+    "SharePoint.Files": "SharePoint",
+    "SharePoint.Contents": "SharePoint",
+    "SharePoint.Tables": "SharePoint list",
     "OData.Feed": "OData",
-    "Web.Contents": "Web / API", "Web.Page": "Web page",
-    "AzureStorage.Blobs": "Azure Blob Storage", "AzureStorage.DataLake": "Azure Data Lake",
-    "Lakehouse.Contents": "Fabric Lakehouse", "Fabric.Warehouse": "Fabric Warehouse",
-    "PowerPlatform.Dataflows": "Power BI dataflow", "PowerBI.Dataflows": "Power BI dataflow", "Dataflows.Contents": "Dataflow",
-    "CommonDataService.Database": "Dataverse", "Dataverse.Contents": "Dataverse",
-    "Salesforce.Data": "Salesforce", "Salesforce.Reports": "Salesforce",
-    "DynamicsNav.Contents": "Dynamics NAV", "Dynamics365BusinessCentral.Contents": "Business Central",
+    "Web.Contents": "Web / API",
+    "Web.Page": "Web page",
+    "AzureStorage.Blobs": "Azure Blob Storage",
+    "AzureStorage.DataLake": "Azure Data Lake",
+    "Lakehouse.Contents": "Fabric Lakehouse",
+    "Fabric.Warehouse": "Fabric Warehouse",
+    "PowerPlatform.Dataflows": "Power BI dataflow",
+    "PowerBI.Dataflows": "Power BI dataflow",
+    "Dataflows.Contents": "Dataflow",
+    "CommonDataService.Database": "Dataverse",
+    "Dataverse.Contents": "Dataverse",
+    "Salesforce.Data": "Salesforce",
+    "Salesforce.Reports": "Salesforce",
+    "DynamicsNav.Contents": "Dynamics NAV",
+    "Dynamics365BusinessCentral.Contents": "Business Central",
 }
 
 STEP_TEXT = {
@@ -67,7 +84,8 @@ STEP_TEXT = {
     "Table.ReplaceValue": "replaced values",
     "Table.FillDown": "filled down blanks",
     "Table.FillUp": "filled up blanks",
-    "Table.UnpivotOtherColumns": "unpivoted columns", "Table.Unpivot": "unpivoted columns",
+    "Table.UnpivotOtherColumns": "unpivoted columns",
+    "Table.Unpivot": "unpivoted columns",
     "Table.Pivot": "pivoted columns",
     "Table.Skip": "skipped top rows",
     "Table.FirstN": "kept top rows",
@@ -97,13 +115,13 @@ _SERVER_ONLY = {"Sql.Databases", "AnalysisServices.Databases"}  # connect to a s
 class MSource:
     kind: str
     function: str
-    server: Optional[str] = None
-    database: Optional[str] = None
-    schema: Optional[str] = None
-    item: Optional[str] = None
-    path: Optional[str] = None
-    native_query: Optional[str] = None
-    warehouse: Optional[str] = None  # Snowflake warehouse / Databricks HTTP path: compute, not a database
+    server: str | None = None
+    database: str | None = None
+    schema: str | None = None
+    item: str | None = None
+    path: str | None = None
+    native_query: str | None = None
+    warehouse: str | None = None  # Snowflake warehouse / Databricks HTTP path: compute, not a database
 
     def display(self) -> str:
         parts = [self.kind]
@@ -121,7 +139,7 @@ class MSource:
 @dataclass
 class MStep:
     name: str
-    function: Optional[str]
+    function: str | None
     description: str
 
 
@@ -155,6 +173,7 @@ def _unquote_step(name: str) -> str:
 def _blank(text: str, strings: bool) -> str:
     """Same-length copy with comments (and, if asked, plain string contents)
     blanked, so offsets still line up with the original text."""
+
     def sub(m: re.Match) -> str:
         g = m.group()
         if m.lastgroup == "cmt":
@@ -162,6 +181,7 @@ def _blank(text: str, strings: bool) -> str:
         if m.lastgroup == "str" and strings and len(g) >= 2:
             return g[0] + " " * (len(g) - 2) + g[-1]
         return g
+
     return _LEX.sub(sub, text)
 
 
@@ -195,13 +215,13 @@ def _top_bindings(code: str) -> list[tuple[int, int]]:
     return spans
 
 
-def parse_m(expression: str, other_queries: Optional[list[str]] = None) -> MQueryInfo:
+def parse_m(expression: str, other_queries: list[str] | None = None) -> MQueryInfo:
     info = MQueryInfo()
     text = (expression or "").replace("\r\n", "\n")
     if not text.strip():
         return info
     code = _blank(text, strings=False)  # comments gone: a commented-out Source line is not a source
-    bare = _blank(text, strings=True)   # ...and string contents gone: "Sales" in a filter is not a query reference
+    bare = _blank(text, strings=True)  # ...and string contents gone: "Sales" in a filter is not a query reference
 
     # --- steps (top-level let bindings)
     step_names: set[str] = set()
@@ -210,10 +230,12 @@ def parse_m(expression: str, other_queries: Optional[list[str]] = None) -> MQuer
         if not m:
             continue
         name = _unquote_step(m.group(1))
-        funcs = _FUNC.findall(bare[a + m.start(2):b])
+        funcs = _FUNC.findall(bare[a + m.start(2) : b])
         func = next((f for f in funcs if f in STEP_TEXT or f in CONNECTORS), funcs[0] if funcs else None)
         step_names.add(name)
-        desc = STEP_TEXT.get(func or "", CONNECTORS.get(func or "", "") and f"connected to {CONNECTORS[func]}") or (func or "reference")
+        desc = STEP_TEXT.get(func or "", CONNECTORS.get(func or "", "") and f"connected to {CONNECTORS[func]}") or (
+            func or "reference"
+        )
         info.steps.append(MStep(name=name, function=func, description=desc))
 
     # --- source connectors
@@ -233,7 +255,7 @@ def parse_m(expression: str, other_queries: Optional[list[str]] = None) -> MQuer
         options = " ".join(a for a in parts if a.startswith("["))
         src = MSource(kind=CONNECTORS[func], function=func)
         if func in _FILE_PARSERS:
-            inner = re.search(r"\b(File|Web)\.Contents\s*\(", bare[match.end():match.end() + len(args)])
+            inner = re.search(r"\b(File|Web)\.Contents\s*\(", bare[match.end() : match.end() + len(args)])
             if not inner:
                 if "Binary.FromText" in args:
                     info.entered_data = True
@@ -246,7 +268,9 @@ def parse_m(expression: str, other_queries: Optional[list[str]] = None) -> MQuer
                 web_kind = "on SharePoint/OneDrive" if src.path and "sharepoint" in src.path.lower() else "(web)"
                 src.kind = f"{CONNECTORS[func]} {web_kind}"
             consumed.append((match.start(), match.end() + len(args)))
-        elif func in ("Folder.Files", "Folder.Contents") or func.startswith(("SharePoint.", "Web.", "OData.", "AzureStorage.")):
+        elif func in ("Folder.Files", "Folder.Contents") or func.startswith(
+            ("SharePoint.", "Web.", "OData.", "AzureStorage.")
+        ):
             src.path = _literal_or_param(positional[0]) if positional else None
             if func == "Web.Contents":
                 src.path = _with_relative_path(src.path, parts)
@@ -265,7 +289,7 @@ def parse_m(expression: str, other_queries: Optional[list[str]] = None) -> MQuer
         info.sources.append(src)
         positions.append(match.start())
 
-    def owner(offset: int) -> Optional[MSource]:
+    def owner(offset: int) -> MSource | None:
         """The nearest source defined before this point in the text."""
         before = [i for i, p in enumerate(positions) if p < offset]
         return info.sources[before[-1]] if before else None
@@ -276,10 +300,12 @@ def parse_m(expression: str, other_queries: Optional[list[str]] = None) -> MQuer
         target = owner(nav.start())
         if target is None:
             continue
-        pairs = {k: _literal_or_param(v) for k, v in _NAV_PAIR.findall(code[nav.start(1):nav.end(1)])}
+        pairs = {k: _literal_or_param(v) for k, v in _NAV_PAIR.findall(code[nav.start(1) : nav.end(1)])}
         kind, name = (pairs.get("Kind") or "").lower(), pairs.get("Name")
-        if name and (kind == "database" or (not kind and len(pairs) == 1 and target.function in _SERVER_ONLY
-                                            and not target.database)):
+        if name and (
+            kind == "database"
+            or (not kind and len(pairs) == 1 and target.function in _SERVER_ONLY and not target.database)
+        ):
             target.database = name  # Sql.Databases(server){[Name="db"]} picks the database
         elif kind == "schema" and name:
             target.schema = name
@@ -301,7 +327,9 @@ def parse_m(expression: str, other_queries: Optional[list[str]] = None) -> MQuer
             target.native_query = _clean_sql(_literal_or_param(parts[1]))
     for src in info.sources:
         if src.native_query and not src.item:
-            sql = re.sub(r"\b(?:EXTRACT|TRIM|SUBSTRING|OVERLAY|POSITION)\s*\([^()]*\)", " ", src.native_query, flags=re.I)
+            sql = re.sub(
+                r"\b(?:EXTRACT|TRIM|SUBSTRING|OVERLAY|POSITION)\s*\([^()]*\)", " ", src.native_query, flags=re.I
+            )
             tables = re.findall(r'\b(?:from|join)\s+([\w\[\]".]+)', sql, re.I)  # not EXTRACT(YEAR FROM d)
             if tables:
                 src.item = ", ".join(dict.fromkeys(t.strip('[]"') for t in tables))
@@ -329,10 +357,10 @@ def _call_args(text: str, start: int) -> str:
             depth += ch == "("
             depth -= ch == ")"
         i += 1
-    return text[start:i - 1] if depth == 0 else text[start:i]
+    return text[start : i - 1] if depth == 0 else text[start:i]
 
 
-def _short_path(path: Optional[str]) -> Optional[str]:
+def _short_path(path: str | None) -> str | None:
     """SharePoint/web URLs -> 'host › file name'; local paths unchanged."""
     if not path or "://" not in path:
         return path
@@ -364,7 +392,7 @@ def _split_args(args: str, sep: str = ",") -> list[str]:
     return parts
 
 
-def _literal_or_param(arg: str) -> Optional[str]:
+def _literal_or_param(arg: str) -> str | None:
     """A literal, a parameter, or a concatenation of both:
     FolderPath & "Budget.xlsx" -> '‹FolderPath›Budget.xlsx'."""
     pieces = []
@@ -379,7 +407,7 @@ def _literal_or_param(arg: str) -> Optional[str]:
     return "".join(pieces) or None
 
 
-def _with_relative_path(path: Optional[str], parts: list[str]) -> Optional[str]:
+def _with_relative_path(path: str | None, parts: list[str]) -> str | None:
     """Web.Contents(base, [RelativePath="v2/orders"]) really reads base/v2/orders."""
     options = " ".join(p for p in parts if p.startswith("["))
     rel = re.search(r'\bRelativePath\s*=\s*((?:"(?:[^"]|"")*"|#"(?:[^"]|"")*"|[^,\]])+)', options)
@@ -389,7 +417,7 @@ def _with_relative_path(path: Optional[str], parts: list[str]) -> Optional[str]:
     return f"{(path or '').rstrip('/')}/{tail.lstrip('/')}" if path else tail
 
 
-def _clean_sql(sql: Optional[str]) -> Optional[str]:
+def _clean_sql(sql: str | None) -> str | None:
     if not sql:
         return sql
     for esc in ("#(lf)", "#(cr)", "#(tab)"):

@@ -3,11 +3,11 @@ The API runs on the person's own computer and reads files by path, so only
 that person's own page may call it. Also Windows' file dialog, because a web
 page is never told where a chosen file is.
 """
+
 from __future__ import annotations
 
 import subprocess
 import sys
-from typing import Optional
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Request
@@ -33,9 +33,12 @@ def is_local(request: Request) -> bool:
     origin = request.headers.get("origin")
     if origin is None and request.headers.get("sec-fetch-site") == "cross-site":
         return False
-    return (request.client is not None and request.client.host in _LOOPBACK
-            and request.url.hostname in ("localhost", *_LOOPBACK)
-            and (origin is None or urlsplit(origin).hostname in ("localhost", *_LOOPBACK)))
+    return (
+        request.client is not None
+        and request.client.host in _LOOPBACK
+        and request.url.hostname in ("localhost", *_LOOPBACK)
+        and (origin is None or urlsplit(origin).hostname in ("localhost", *_LOOPBACK))
+    )
 
 
 def require_local(request: Request) -> None:
@@ -48,7 +51,7 @@ def is_network_path(path: str) -> bool:
     return path.strip(' "').replace("/", "\\").startswith("\\\\")
 
 
-def pick_model_file() -> Optional[str]:
+def pick_model_file() -> str | None:
     """Ask with a file dialog. In its own process: tkinter must run on a main thread."""
     done = subprocess.run([sys.executable, "-c", _DIALOG], capture_output=True, encoding="utf-8")
     if done.returncode:

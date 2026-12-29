@@ -3,6 +3,7 @@ Extraction orchestrator. This is the "Metadata Extraction -> Normalization
 -> Graph Builder" pipeline from the Section 32.1 architecture diagram,
 connector-agnostic by construction (it only calls BIConnector methods).
 """
+
 from __future__ import annotations
 
 from app.connectors.base import BIConnector

@@ -9,6 +9,7 @@ footnotes. This module finds the actual table instead of assuming row 1 is
 the header, and reports every row it dropped so nothing disappears
 silently (Section 35, "No False Completeness").
 """
+
 from __future__ import annotations
 
 import csv
@@ -16,7 +17,7 @@ import io
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from app.engine.values import is_blank, parse_number, to_jsonable
 
@@ -74,7 +75,7 @@ def list_sheets(path: Path) -> list[SheetInfo]:
         wb.close()
 
 
-def read_grid(path: Path, sheet: Optional[str] = None, max_rows: Optional[int] = None) -> list[list[Any]]:
+def read_grid(path: Path, sheet: str | None = None, max_rows: int | None = None) -> list[list[Any]]:
     """Raw cell values for one sheet, merged cells filled with their
     top-left value (crosstab exports merge dimension labels vertically)."""
     path = Path(path)
@@ -102,7 +103,7 @@ def _text_encodings(raw: bytes) -> tuple[str, ...]:
     return ("utf-8-sig", "cp1252", "latin-1")
 
 
-def _read_text_grid(raw: bytes, ext: str, max_rows: Optional[int]) -> list[list[Any]]:
+def _read_text_grid(raw: bytes, ext: str, max_rows: int | None) -> list[list[Any]]:
     text = None
     for encoding in _text_encodings(raw):
         try:
@@ -128,7 +129,7 @@ def _read_text_grid(raw: bytes, ext: str, max_rows: Optional[int]) -> list[list[
     return grid
 
 
-def _read_excel_grid(path: Path, sheet: Optional[str], max_rows: Optional[int]) -> list[list[Any]]:
+def _read_excel_grid(path: Path, sheet: str | None, max_rows: int | None) -> list[list[Any]]:
     from openpyxl import load_workbook
 
     small = path.stat().st_size < 25 * 1024 * 1024
@@ -153,7 +154,11 @@ def _read_excel_grid(path: Path, sheet: Optional[str], max_rows: Optional[int]) 
             # budget merged over three rows is one budget, not three.
             for merged in ws.merged_cells.ranges:
                 top_left = ws.cell(merged.min_row, merged.min_col).value
-                if merged.max_row == merged.min_row or not isinstance(top_left, str) or parse_number(top_left) is not None:
+                if (
+                    merged.max_row == merged.min_row
+                    or not isinstance(top_left, str)
+                    or parse_number(top_left) is not None
+                ):
                     continue
                 for r in range(merged.min_row + 1, merged.max_row + 1):
                     if r - 1 < len(grid) and merged.min_col - 1 < len(grid[r - 1]):
@@ -163,7 +168,7 @@ def _read_excel_grid(path: Path, sheet: Optional[str], max_rows: Optional[int]) 
         wb.close()
 
 
-def formula_cells_without_values(path: Path, sheet: Optional[str]) -> int:
+def formula_cells_without_values(path: Path, sheet: str | None) -> int:
     """Formulas saved by tools other than Excel have no cached value, so
     they read as blank. Worth warning about instead of reporting zeros."""
     path = Path(path)
@@ -207,14 +212,14 @@ def detect_header_row(grid: list[list[Any]]) -> int:
         text_cells = [c.strip().casefold() for c in cells if isinstance(c, str) and parse_number(c) is None]
         texty = len(set(text_cells))  # a label repeated across a merge counts once
         numeric = filled - len(text_cells)
-        below = [r for r in grid[i + 1:i + 6] if _filled(r) > 0]
+        below = [r for r in grid[i + 1 : i + 6] if _filled(r) > 0]
         below_fill = sum(_filled(r) for r in below) / len(below) if below else 0
         score = texty * 2.0 - numeric * 2.0 + filled
         score += filled if below and below_fill >= 0.5 * filled else -filled
         if filled == 1 and width > 2:
             score -= 5
         if filled < 0.5 * width:
-            score -= (width - filled)
+            score -= width - filled
         if score > best_score:
             best_index, best_score = i, score
     return best_index
@@ -222,7 +227,7 @@ def detect_header_row(grid: list[list[Any]]) -> int:
 
 def parse_table(
     grid: list[list[Any]],
-    header_row: Optional[int] = None,
+    header_row: int | None = None,
     sheet: str = CSV_SHEET_NAME,
     drop_total_rows: bool = True,
 ) -> ParsedTable:
@@ -257,7 +262,8 @@ def parse_table(
     body = grid[body_start:]
     width = max([len(header)] + [len(r) for r in body[:2000]])
     used = [
-        j for j in range(width)
+        j
+        for j in range(width)
         if (j < len(header) and not is_blank(header[j])) or any(j < len(r) and not is_blank(r[j]) for r in body)
     ]
 
@@ -283,14 +289,22 @@ def parse_table(
         if not filled:
             continue
         sheet_row = body_start + offset + 1  # 1-based, as Excel shows it
-        label = next((v for v in values if isinstance(v, str) and parse_number(v) is None and _TOTAL_ROW.match(v)), None)
+        label = next(
+            (v for v in values if isinstance(v, str) and parse_number(v) is None and _TOTAL_ROW.match(v)), None
+        )
         if drop_total_rows and label is not None:
             dropped_totals.append(sheet_row)
             if len(total_labels) < 5 and label.strip() not in total_labels:
                 total_labels.append(label.strip())
             continue
-        if len(filled) == 1 and len(used) >= 3 and isinstance(filled[0], str) and parse_number(filled[0]) is None \
-                and is_blank(values[-1]) and len(filled[0]) > 25:
+        if (
+            len(filled) == 1
+            and len(used) >= 3
+            and isinstance(filled[0], str)
+            and parse_number(filled[0]) is None
+            and is_blank(values[-1])
+            and len(filled[0]) > 25
+        ):
             dropped_notes.append(sheet_row)
             continue
         rows.append({col: to_jsonable(v) for col, v in zip(columns, values)})
@@ -298,14 +312,16 @@ def parse_table(
     if header_row > 0:
         warnings.insert(0, f"Header detected on row {header_row + 1}; rows above it were treated as titles.")
     if dropped_totals:
-        warnings.append(f"Dropped {len(dropped_totals)} total/subtotal row(s) (sheet rows {_fmt_rows(dropped_totals)}: "
-                        f"{', '.join(repr(t) for t in total_labels)}) so they aren't double counted.")
+        warnings.append(
+            f"Dropped {len(dropped_totals)} total/subtotal row(s) (sheet rows {_fmt_rows(dropped_totals)}: "
+            f"{', '.join(repr(t) for t in total_labels)}) so they aren't double counted."
+        )
     if dropped_notes:
         warnings.append(f"Dropped {len(dropped_notes)} note/footnote row(s) (sheet rows {_fmt_rows(dropped_notes)}).")
     return ParsedTable(sheet=sheet, header_row=header_row, columns=columns, rows=rows, warnings=warnings)
 
 
-def read_table(path: Path, sheet: Optional[str] = None, header_row: Optional[int] = None) -> ParsedTable:
+def read_table(path: Path, sheet: str | None = None, header_row: int | None = None) -> ParsedTable:
     path = Path(path)
     grid = read_grid(path, sheet)
     sheet_name = sheet or (CSV_SHEET_NAME if path.suffix.lower() in TEXT_EXTENSIONS else list_sheets(path)[0].name)
@@ -325,7 +341,9 @@ def _is_sub_header(header: list[Any], sub: list[Any]) -> bool:
     filled = [(j, v) for j, v in enumerate(sub) if not is_blank(v)]
     if len(filled) < 2:
         return False
-    labels = all((isinstance(v, str) and parse_number(v) is None) or _YEARLIKE.match(str(to_jsonable(v))) for _, v in filled)
+    labels = all(
+        (isinstance(v, str) and parse_number(v) is None) or _YEARLIKE.match(str(to_jsonable(v))) for _, v in filled
+    )
     under_gap = any(j >= len(header) or is_blank(header[j]) for j, _ in filled)
     # the key column has no sub-label (or repeats its label: merged vertically over both rows)
     starts_blank = bool(sub) and (is_blank(sub[0]) or (bool(header) and sub[0] == header[0]))

@@ -14,6 +14,7 @@ exists to remove. The suggestion combines three signals:
 It's a suggestion, returned for the user to confirm or edit — the UI
 always shows it before running.
 """
+
 from __future__ import annotations
 
 import re
@@ -36,27 +37,104 @@ _BRACKETED = re.compile(r"^'?[^'\[]*'?\[(.+)\]$")
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 SYNONYMS = {
-    "qty": "quantity", "quant": "quantity", "units": "quantity", "vol": "volume",
-    "amt": "amount", "val": "value", "desc": "description", "descr": "description",
-    "no": "number", "num": "number", "nbr": "number", "nr": "number",
-    "cust": "customer", "client": "customer", "prod": "product", "item": "product",
-    "yr": "year", "fy": "year", "mth": "month", "mon": "month", "period": "month", "qtr": "quarter",
-    "dept": "department", "acct": "account", "acc": "account", "gl": "account",
-    "cat": "category", "ref": "reference", "dt": "date", "px": "price", "rev": "revenue",
-    "cc": "costcentre", "costcenter": "costcentre", "loc": "location", "wh": "warehouse",
+    "qty": "quantity",
+    "quant": "quantity",
+    "units": "quantity",
+    "vol": "volume",
+    "amt": "amount",
+    "val": "value",
+    "desc": "description",
+    "descr": "description",
+    "no": "number",
+    "num": "number",
+    "nbr": "number",
+    "nr": "number",
+    "cust": "customer",
+    "client": "customer",
+    "prod": "product",
+    "item": "product",
+    "yr": "year",
+    "fy": "year",
+    "mth": "month",
+    "mon": "month",
+    "period": "month",
+    "qtr": "quarter",
+    "dept": "department",
+    "acct": "account",
+    "acc": "account",
+    "gl": "account",
+    "cat": "category",
+    "ref": "reference",
+    "dt": "date",
+    "px": "price",
+    "rev": "revenue",
+    "cc": "costcentre",
+    "costcenter": "costcentre",
+    "loc": "location",
+    "wh": "warehouse",
 }
 _NOISE_TOKENS = {"the", "of", "total", "sum", "gbp", "usd", "eur", "£", "$", "€"}
 _KEY_NAME_TOKENS = {
-    "id", "code", "key", "number", "year", "month", "quarter", "week", "date", "day", "period",
-    "sku", "account", "costcentre", "region", "country", "category", "type", "name", "customer",
-    "product", "department", "location", "warehouse", "entity", "segment", "channel", "description",
-    "invoice", "order", "po", "reference", "ref",
+    "id",
+    "code",
+    "key",
+    "number",
+    "year",
+    "month",
+    "quarter",
+    "week",
+    "date",
+    "day",
+    "period",
+    "sku",
+    "account",
+    "costcentre",
+    "region",
+    "country",
+    "category",
+    "type",
+    "name",
+    "customer",
+    "product",
+    "department",
+    "location",
+    "warehouse",
+    "entity",
+    "segment",
+    "channel",
+    "description",
+    "invoice",
+    "order",
+    "po",
+    "reference",
+    "ref",
 }
 # Numeric columns named like these are measures even when they hold whole
 # numbers ("Customer Count", "Account Balance", "Number of Orders").
 _VALUE_NAME_TOKENS = {
-    "count", "amount", "value", "balance", "revenue", "sales", "cost", "price", "quantity", "total", "volume",
-    "margin", "profit", "spend", "budget", "forecast", "actual", "variance", "units", "qty", "amt", "net", "gross",
+    "count",
+    "amount",
+    "value",
+    "balance",
+    "revenue",
+    "sales",
+    "cost",
+    "price",
+    "quantity",
+    "total",
+    "volume",
+    "margin",
+    "profit",
+    "spend",
+    "budget",
+    "forecast",
+    "actual",
+    "variance",
+    "units",
+    "qty",
+    "amt",
+    "net",
+    "gross",
 }
 _COUNT_OF = re.compile(r"^\s*(number|no\.?|#|count)\s+of\b", re.I)
 
@@ -99,9 +177,7 @@ class _Profile:
         self.distinct = {normalize_key(v) for v in non_blank[:5000]}
         self.uniqueness = len(self.distinct) / len(non_blank) if non_blank else 0.0
         self.total = sum(parse_number(v) or 0.0 for v in non_blank) if dtype == "number" else 0.0
-        self.integral = dtype == "number" and all(
-            float(parse_number(v) or 0).is_integer() for v in non_blank[:500]
-        )
+        self.integral = dtype == "number" and all(float(parse_number(v) or 0).is_integer() for v in non_blank[:500])
         raw_tokens = {t for t in re.split(r"[^0-9a-z]+", _CAMEL.sub(" ", str(name)).lower()) if t}
         self.value_named = bool(raw_tokens & _VALUE_NAME_TOKENS) or bool(_COUNT_OF.match(str(name)))
         self.key_named = bool(set(canonical_tokens(name)) & _KEY_NAME_TOKENS)

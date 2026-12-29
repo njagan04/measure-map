@@ -7,6 +7,7 @@ as evidence (Section 28: "Excel Interaction With Lineage").
   export_data_reconciliation  row-level BI-vs-Excel (or any two datasets)
                               comparison with bridge, causes and diffs
 """
+
 from __future__ import annotations
 
 from openpyxl import Workbook
@@ -52,6 +53,7 @@ def _save(wb: Workbook, output_path: str) -> None:
 def _scrub(model):
     """Copy of a pydantic model with control characters removed from every
     string: openpyxl refuses them the moment a cell is assigned."""
+
     def clean(v):
         if isinstance(v, str):
             return ILLEGAL_CHARACTERS_RE.sub("", v)
@@ -60,6 +62,7 @@ def _scrub(model):
         if isinstance(v, list):
             return [clean(x) for x in v]
         return v
+
     return None if model is None else type(model).model_validate(clean(model.model_dump()))
 
 
@@ -80,7 +83,9 @@ def _investigation_sheets(wb: Workbook, investigation: Investigation) -> None:
     evidence_sheet = wb.create_sheet("Evidence")
     _header(evidence_sheet, 1, ["Evidence ID", "Kind", "Description", "Confidence", "Source Ref", "Captured At"])
     for item in investigation.evidence:
-        evidence_sheet.append([item.evidence_id, item.kind, item.description, item.confidence.value, item.source_ref, item.captured_at])
+        evidence_sheet.append(
+            [item.evidence_id, item.kind, item.description, item.confidence.value, item.source_ref, item.captured_at]
+        )
     _widths(evidence_sheet, [18, 20, 90, 20, 18, 28])
 
     findings_sheet = wb.create_sheet("Findings")
@@ -91,10 +96,33 @@ def _investigation_sheets(wb: Workbook, investigation: Investigation) -> None:
 
     if investigation.hypotheses:
         hyp = wb.create_sheet("Hypotheses")
-        _header(hyp, 1, ["Rank", "Hypothesis", "Score", "Supported", "Confidence", "Amount", "Supporting facts", "Suggested action"])
+        _header(
+            hyp,
+            1,
+            [
+                "Rank",
+                "Hypothesis",
+                "Score",
+                "Supported",
+                "Confidence",
+                "Amount",
+                "Supporting facts",
+                "Suggested action",
+            ],
+        )
         for i, h in enumerate(investigation.hypotheses, start=1):
-            hyp.append([i, h.title or h.description, h.score, "yes" if h.supported else ("no" if h.supported is False else "?"),
-                        h.confidence.value, h.affected_amount, "\n".join(h.facts), h.suggested_action])
+            hyp.append(
+                [
+                    i,
+                    h.title or h.description,
+                    h.score,
+                    "yes" if h.supported else ("no" if h.supported is False else "?"),
+                    h.confidence.value,
+                    h.affected_amount,
+                    "\n".join(h.facts),
+                    h.suggested_action,
+                ]
+            )
             hyp.cell(row=i + 1, column=6).number_format = NUMBER
         _widths(hyp, [6, 50, 8, 10, 20, 16, 70, 60])
 
@@ -141,7 +169,9 @@ def export_reconciliation(
     return output_path
 
 
-def export_data_reconciliation(rec: DataReconciliation, output_path: str, investigation: Investigation | None = None) -> str:
+def export_data_reconciliation(
+    rec: DataReconciliation, output_path: str, investigation: Investigation | None = None
+) -> str:
     rec, investigation = _scrub(rec), _scrub(investigation)
     wb = Workbook()
     ws = wb.active
@@ -168,12 +198,32 @@ def export_data_reconciliation(rec: DataReconciliation, output_path: str, invest
 
     row = len(meta) + 5
     ws.cell(row=row - 1, column=1, value="Totals and variance bridge").font = BOLD
-    _header(ws, row, ["Value", f"Total {rec.left_name}", f"Total {rec.right_name}", "Difference", "Difference %",
-                      f"Missing from {rec.right_name}", f"Missing from {rec.left_name}", "Value differences"])
+    _header(
+        ws,
+        row,
+        [
+            "Value",
+            f"Total {rec.left_name}",
+            f"Total {rec.right_name}",
+            "Difference",
+            "Difference %",
+            f"Missing from {rec.right_name}",
+            f"Missing from {rec.left_name}",
+            "Value differences",
+        ],
+    )
     for vs in rec.value_summaries:
         row += 1
-        values = [vs.label, vs.total_left, vs.total_right, vs.difference, vs.difference_pct,
-                  vs.bridge.missing_from_right, vs.bridge.missing_from_left, vs.bridge.value_differences]
+        values = [
+            vs.label,
+            vs.total_left,
+            vs.total_right,
+            vs.difference,
+            vs.difference_pct,
+            vs.bridge.missing_from_right,
+            vs.bridge.missing_from_left,
+            vs.bridge.value_differences,
+        ]
         for col, value in enumerate(values, start=1):
             cell = ws.cell(row=row, column=col, value=value)
             if col in (2, 3, 4, 6, 7, 8):
@@ -192,7 +242,9 @@ def export_data_reconciliation(rec: DataReconciliation, output_path: str, invest
     causes = wb.create_sheet("Likely causes")
     _header(causes, 1, ["Rank", "Likely cause", "Score", "Confidence", "Amount", "Why we think so", "Suggested action"])
     for i, h in enumerate(rec.hypotheses, start=1):
-        causes.append([i, h.title, h.score, h.confidence.value, h.affected_amount, "\n".join(h.facts), h.suggested_action])
+        causes.append(
+            [i, h.title, h.score, h.confidence.value, h.affected_amount, "\n".join(h.facts), h.suggested_action]
+        )
         causes.cell(row=i + 1, column=5).number_format = NUMBER
         for col in (2, 6, 7):
             causes.cell(row=i + 1, column=col).alignment = Alignment(wrap_text=True, vertical="top")
@@ -205,7 +257,12 @@ def export_data_reconciliation(rec: DataReconciliation, output_path: str, invest
         sheet = wb.create_sheet(title)
         headers = ["Status", *key_labels]
         for label in value_labels:
-            headers += [f"{label} — {rec.left_name}", f"{label} — {rec.right_name}", f"{label} — Difference", f"{label} — Diff %"]
+            headers += [
+                f"{label} — {rec.left_name}",
+                f"{label} — {rec.right_name}",
+                f"{label} — Difference",
+                f"{label} — Diff %",
+            ]
         headers += [f"Rows in {rec.left_name}", f"Rows in {rec.right_name}"]
         _header(sheet, 1, headers)
         r = 1
@@ -240,7 +297,9 @@ def export_data_reconciliation(rec: DataReconciliation, output_path: str, invest
         _widths(drivers, [30, 24, 30, 18, 18, 8])
 
     mapping = wb.create_sheet("Mapping")
-    _header(mapping, 1, ["Role", f"{rec.left_name} column", f"{rec.right_name} column", "Tolerance (abs)", "Tolerance (%)"])
+    _header(
+        mapping, 1, ["Role", f"{rec.left_name} column", f"{rec.right_name} column", "Tolerance (abs)", "Tolerance (%)"]
+    )
     for k in rec.config.key_columns:
         mapping.append(["Key", k.left, k.right, None, None])
     for v in rec.config.value_columns:

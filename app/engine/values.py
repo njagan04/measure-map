@@ -6,16 +6,20 @@ disagree on *numbers* — "£3,615,900", "3.6M", "(1,200)", "12.5%" and
 3615900.0 all need to meet in the middle before a difference means
 anything. Everything that compares two cells goes through here.
 """
+
 from __future__ import annotations
 
 import math
 import re
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any
 
 _CURRENCY_SYMBOLS = "£$€¥₹₩₽¢"
-_CURRENCY_CODES = re.compile(r"^(GBP|USD|EUR|INR|AUD|CAD|NZD|CHF|JPY|SGD|ZAR|NOK|SEK|DKK)\s*|\s*(GBP|USD|EUR|INR|AUD|CAD|NZD|CHF|JPY|SGD|ZAR|NOK|SEK|DKK)$", re.I)
+_CURRENCY_CODES = re.compile(
+    r"^(GBP|USD|EUR|INR|AUD|CAD|NZD|CHF|JPY|SGD|ZAR|NOK|SEK|DKK)\s*|\s*(GBP|USD|EUR|INR|AUD|CAD|NZD|CHF|JPY|SGD|ZAR|NOK|SEK|DKK)$",
+    re.I,
+)
 _SUFFIXES = {"k": 1e3, "m": 1e6, "mn": 1e6, "mm": 1e6, "b": 1e9, "bn": 1e9, "t": 1e12}
 _NUMBER = re.compile(r"^(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?(k|m|mn|mm|b|bn|t)?$", re.I)
 _NULL_TOKENS = {"", "-", "—", "–", "n/a", "na", "null", "none", "nan", "#n/a", "(blank)", "blank", "#div/0!", "#value!"}
@@ -23,9 +27,19 @@ _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?$"
 _INTEGRAL_FLOAT_STR = re.compile(r"^-?\d+\.0+$")
 
 _MONTHS = {
-    "jan": "january", "feb": "february", "mar": "march", "apr": "april", "may": "may", "jun": "june",
-    "jul": "july", "aug": "august", "sep": "september", "sept": "september", "oct": "october",
-    "nov": "november", "dec": "december",
+    "jan": "january",
+    "feb": "february",
+    "mar": "march",
+    "apr": "april",
+    "may": "may",
+    "jun": "june",
+    "jul": "july",
+    "aug": "august",
+    "sep": "september",
+    "sept": "september",
+    "oct": "october",
+    "nov": "november",
+    "dec": "december",
 }
 _MONTH_NAMES = set(_MONTHS.values())
 
@@ -40,7 +54,7 @@ def is_blank(value: Any) -> bool:
     return False
 
 
-def parse_number(value: Any) -> Optional[float]:
+def parse_number(value: Any) -> float | None:
     """Best-effort numeric parse. Returns None when the value isn't a number
     (never raises) so callers can count what failed instead of crashing."""
     if value is None or isinstance(value, (datetime, date, time)):
@@ -181,7 +195,9 @@ def infer_dtype(values: list[Any]) -> str:
         return "bool"
     if all(isinstance(v, (datetime, date)) for v in sample):
         return "date"
-    date_like = sum(1 for v in sample if isinstance(v, (datetime, date)) or (isinstance(v, str) and _ISO_DATE.match(v.strip())))
+    date_like = sum(
+        1 for v in sample if isinstance(v, (datetime, date)) or (isinstance(v, str) and _ISO_DATE.match(v.strip()))
+    )
     if date_like / len(sample) >= 0.9:
         return "date"
     numeric = sum(1 for v in sample if parse_number(v) is not None)

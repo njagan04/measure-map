@@ -7,9 +7,10 @@ just report one, so a result carries a variance bridge (how much of the
 difference comes from missing rows vs changed values), the dimension
 members driving it, and ranked hypotheses — not only a diff table.
 """
+
 from __future__ import annotations
 
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -21,7 +22,7 @@ from app.models.investigation import Hypothesis
 class ColumnPair(BaseModel):
     left: str
     right: str
-    label: Optional[str] = None
+    label: str | None = None
 
     def display(self) -> str:
         if self.label:
@@ -67,10 +68,10 @@ class MappingSuggestion(BaseModel):
 
 
 class CellDiff(BaseModel):
-    left: Optional[float] = None
-    right: Optional[float] = None
+    left: float | None = None
+    right: float | None = None
     difference: float = 0.0
-    difference_pct: Optional[float] = None
+    difference_pct: float | None = None
     within_tolerance: bool = True
 
 
@@ -81,16 +82,16 @@ class ResultRow(BaseModel):
     keys: dict[str, Any] = Field(default_factory=dict)
     status: RowStatus
     cells: list[CellDiff] = Field(default_factory=list)
-    left_rows: int = 0   # source rows aggregated into this key on the left
+    left_rows: int = 0  # source rows aggregated into this key on the left
     right_rows: int = 0
 
 
 class VarianceBridge(BaseModel):
     """total_right - total_left, explained piece by piece."""
 
-    missing_from_right: float = 0.0   # rows only on the left (subtracted)
-    missing_from_left: float = 0.0    # rows only on the right (added)
-    value_differences: float = 0.0    # matched keys whose values differ
+    missing_from_right: float = 0.0  # rows only on the left (subtracted)
+    missing_from_left: float = 0.0  # rows only on the right (added)
+    value_differences: float = 0.0  # matched keys whose values differ
     total: float = 0.0
 
 
@@ -101,7 +102,7 @@ class ValueSummary(BaseModel):
     total_left: float = 0.0
     total_right: float = 0.0
     difference: float = 0.0
-    difference_pct: Optional[float] = None
+    difference_pct: float | None = None
     mismatched_rows: int = 0
     bridge: VarianceBridge = Field(default_factory=VarianceBridge)
 
@@ -146,8 +147,8 @@ class DataReconciliation(BaseModel):
     rows: list[ResultRow] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
     confidence: Confidence = Confidence.VERIFIED
-    definition_id: Optional[str] = None
-    investigation_id: Optional[str] = None
+    definition_id: str | None = None
+    investigation_id: str | None = None
     created_at: str = Field(default_factory=lambda: utcnow().isoformat())
 
     def key_labels(self) -> list[str]:

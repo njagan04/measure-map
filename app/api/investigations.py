@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from typing import Optional
-
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -19,21 +17,21 @@ router = APIRouter(tags=["investigations"])
 
 class CreateInvestigationRequest(BaseModel):
     question: str
-    connection_id: Optional[str] = None
-    snapshot_id_a: Optional[str] = None
-    snapshot_id_b: Optional[str] = None
-    lineage_root_id: Optional[str] = None
-    impact_target_id: Optional[str] = None
-    data_reconciliation_id: Optional[str] = None
-    owner: Optional[str] = None
+    connection_id: str | None = None
+    snapshot_id_a: str | None = None
+    snapshot_id_b: str | None = None
+    lineage_root_id: str | None = None
+    impact_target_id: str | None = None
+    data_reconciliation_id: str | None = None
+    owner: str | None = None
     tags: list[str] = Field(default_factory=list)
 
 
 class UpdateInvestigationRequest(BaseModel):
-    status: Optional[InvestigationStatus] = None
-    question: Optional[str] = None
-    owner: Optional[str] = None
-    tags: Optional[list[str]] = None
+    status: InvestigationStatus | None = None
+    question: str | None = None
+    owner: str | None = None
+    tags: list[str] | None = None
 
 
 class NoteRequest(BaseModel):
@@ -43,7 +41,7 @@ class NoteRequest(BaseModel):
 
 class GraphTargetRequest(BaseModel):
     node_id: str
-    connection_id: Optional[str] = None
+    connection_id: str | None = None
 
 
 class InvestigationListItem(BaseModel):
@@ -51,9 +49,9 @@ class InvestigationListItem(BaseModel):
     question: str
     status: InvestigationStatus
     confidence: str
-    top_hypothesis: Optional[str] = None
+    top_hypothesis: str | None = None
     evidence_count: int
-    owner: Optional[str] = None
+    owner: str | None = None
     tags: list[str] = Field(default_factory=list)
     created_at: str
     updated_at: str
@@ -61,6 +59,7 @@ class InvestigationListItem(BaseModel):
 
 def _update(store: Store, investigation_id: str, change) -> Investigation:
     """Atomic change + touch, so two notes added at once both survive."""
+
     def apply(inv: Investigation) -> None:
         change(inv)
         inv.touch()
@@ -102,29 +101,48 @@ def create_investigation(req: CreateInvestigationRequest, store: Store = Depends
     if (req.lineage_root_id or req.impact_target_id) and not req.connection_id:
         raise HTTPException(400, "connection_id is required for lineage / impact analysis")
     if req.lineage_root_id:
-        inv_engine.attach_lineage(investigation, trace_upstream(_graph_with(store, req.connection_id, req.lineage_root_id), req.lineage_root_id))
+        inv_engine.attach_lineage(
+            investigation,
+            trace_upstream(_graph_with(store, req.connection_id, req.lineage_root_id), req.lineage_root_id),
+        )
     if req.impact_target_id:
-        inv_engine.attach_impact(investigation, analyze_impact(_graph_with(store, req.connection_id, req.impact_target_id), req.impact_target_id))
+        inv_engine.attach_impact(
+            investigation,
+            analyze_impact(_graph_with(store, req.connection_id, req.impact_target_id), req.impact_target_id),
+        )
 
     inv_engine.finalize(investigation)
     store.investigations[investigation_id] = investigation
     if req.data_reconciliation_id:
-        store.data_reconciliations.update(req.data_reconciliation_id, lambda r: setattr(r, "investigation_id", investigation_id))
+        store.data_reconciliations.update(
+            req.data_reconciliation_id, lambda r: setattr(r, "investigation_id", investigation_id)
+        )
     return investigation
 
 
 @router.get("/investigations", response_model=list[InvestigationListItem])
-def list_investigations(status: Optional[InvestigationStatus] = None, store: Store = Depends(get_store)) -> list[InvestigationListItem]:
+def list_investigations(
+    status: InvestigationStatus | None = None, store: Store = Depends(get_store)
+) -> list[InvestigationListItem]:
     out = []
     for inv in store.investigations.values():
         if status and inv.status != status:
             continue
         top = next((h.title or h.description for h in inv.hypotheses), None)
-        out.append(InvestigationListItem(
-            investigation_id=inv.investigation_id, question=inv.question, status=inv.status, confidence=inv.confidence.value,
-            top_hypothesis=top, evidence_count=len(inv.evidence), owner=inv.owner, tags=inv.tags,
-            created_at=inv.created_at, updated_at=inv.updated_at,
-        ))
+        out.append(
+            InvestigationListItem(
+                investigation_id=inv.investigation_id,
+                question=inv.question,
+                status=inv.status,
+                confidence=inv.confidence.value,
+                top_hypothesis=top,
+                evidence_count=len(inv.evidence),
+                owner=inv.owner,
+                tags=inv.tags,
+                created_at=inv.created_at,
+                updated_at=inv.updated_at,
+            )
+        )
     return out
 
 
@@ -134,7 +152,9 @@ def get_investigation(investigation_id: str, store: Store = Depends(get_store)) 
 
 
 @router.patch("/investigations/{investigation_id}", response_model=Investigation)
-def update_investigation(investigation_id: str, req: UpdateInvestigationRequest, store: Store = Depends(get_store)) -> Investigation:
+def update_investigation(
+    investigation_id: str, req: UpdateInvestigationRequest, store: Store = Depends(get_store)
+) -> Investigation:
     changes = {k: v for k, v in req.model_dump(exclude_unset=True).items() if v is not None}
     return _update(store, investigation_id, lambda inv: [setattr(inv, k, v) for k, v in changes.items()])
 

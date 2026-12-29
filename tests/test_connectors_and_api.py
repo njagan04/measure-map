@@ -1,5 +1,6 @@
 """Connectors (PBIP/TMDL, files), graph
 fixes, persistence and the HTTP API used by the web app."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -24,14 +25,18 @@ SAMPLES = ROOT / "samples"
 def test_dax_reference_extraction():
     refs = extract_references(
         "DIVIDE([Stock Value], SUMX(Stock, Stock[Quantity] * [Buying Price])) // [Ignored]",
-        measure_names=["Stock Value"], columns_by_table={"Stock": {"Quantity", "Buying Price"}}, home_table="Stock",
+        measure_names=["Stock Value"],
+        columns_by_table={"Stock": {"Quantity", "Buying Price"}},
+        home_table="Stock",
     )
     assert refs.measures == {"Stock Value"}
     assert refs.columns == {("Stock", "Quantity"), ("Stock", "Buying Price")}
 
 
 def test_tmdl_multiline_measure():
-    t = parse_tmdl_table("table Sales\n\n\tmeasure 'Margin %' =\n\t\t\tDIVIDE(\n\t\t\t\t[Margin],\n\t\t\t\t[Revenue])\n\t\tformatString: 0%\n\n\tcolumn Amount\n\t\tdataType: decimal\n")
+    t = parse_tmdl_table(
+        "table Sales\n\n\tmeasure 'Margin %' =\n\t\t\tDIVIDE(\n\t\t\t\t[Margin],\n\t\t\t\t[Revenue])\n\t\tformatString: 0%\n\n\tcolumn Amount\n\t\tdataType: decimal\n"
+    )
     assert t.name == "Sales" and t.measures[0].name == "Margin %"
     assert "DIVIDE" in t.measures[0].expression and "formatString" not in t.measures[0].expression
     assert t.columns[0].data_type == "decimal"
@@ -83,19 +88,33 @@ def _upload_samples(client) -> dict[str, str]:
     return out
 
 
-STOCK_VISUAL = {"report_id": "R001", "page_id": "P001", "visual_id": "V001",
-                "filters": [{"field": "Calendar[Year]", "operator": "equals", "values": ["2026"]},
-                            {"field": "Calendar[Month]", "operator": "equals", "values": ["March"]}]}
+STOCK_VISUAL = {
+    "report_id": "R001",
+    "page_id": "P001",
+    "visual_id": "V001",
+    "filters": [
+        {"field": "Calendar[Year]", "operator": "equals", "values": ["2026"]},
+        {"field": "Calendar[Month]", "operator": "equals", "values": ["March"]},
+    ],
+}
 
 
 def test_full_bi_vs_excel_flow_through_api(client, mock_connection):
     files = _upload_samples(client)
     left = client.post("/datasets", json={"kind": "bi_visual", "connection_id": mock_connection, **STOCK_VISUAL}).json()
-    right = client.post("/datasets", json={"kind": "file", "file_id": files["finance_stock_ledger_mar2026.xlsx"]}).json()
+    right = client.post(
+        "/datasets", json={"kind": "file", "file_id": files["finance_stock_ledger_mar2026.xlsx"]}
+    ).json()
     assert right["header_row"] == 3
 
-    run = client.post("/recon/run", json={"left_dataset_id": left["dataset_id"], "right_dataset_id": right["dataset_id"],
-                                          "create_investigation": True}).json()
+    run = client.post(
+        "/recon/run",
+        json={
+            "left_dataset_id": left["dataset_id"],
+            "right_dataset_id": right["dataset_id"],
+            "create_investigation": True,
+        },
+    ).json()
     rec = run["reconciliation"]
     assert rec["status"] == "DIFFERENCES_FOUND"
     assert rec["value_summaries"][0]["difference"] == pytest.approx(-280_378.0)
@@ -103,7 +122,9 @@ def test_full_bi_vs_excel_flow_through_api(client, mock_connection):
     assert rec["hypotheses"][0]["category"] == "missing_rows"
 
     page = client.get(f"/recon/{rec['reconciliation_id']}", params={"status": "MISMATCH"}).json()
-    assert page["row_total"] == 1 and page["reconciliation"]["rows"][0]["keys"]["Product / Product Name"] == "ROV Thruster"
+    assert (
+        page["row_total"] == 1 and page["reconciliation"]["rows"][0]["keys"]["Product / Product Name"] == "ROV Thruster"
+    )
 
     export = client.get(f"/recon/{rec['reconciliation_id']}/export")
     assert export.status_code == 200 and export.content[:2] == b"PK"
@@ -123,8 +144,13 @@ def test_upload_rejects_unsupported_files(client):
 
 
 def test_capability_gaps_are_501_not_empty(client):
-    pb = client.post("/connections", json={"platform": "pbip", "pbip_dir": str(ROOT / "fixtures" / "sample_pbip")}).json()
-    r = client.post(f"/connections/{pb['id']}/visual-data", json={"report_id": "Stock", "page_id": "overview", "visual_id": "avg_price_card"})
+    pb = client.post(
+        "/connections", json={"platform": "pbip", "pbip_dir": str(ROOT / "fixtures" / "sample_pbip")}
+    ).json()
+    r = client.post(
+        f"/connections/{pb['id']}/visual-data",
+        json={"report_id": "Stock", "page_id": "overview", "visual_id": "avg_price_card"},
+    )
     assert r.status_code == 501
 
 

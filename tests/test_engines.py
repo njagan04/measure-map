@@ -1,5 +1,6 @@
 """Unit tests for value parsing, file reading, mapping, reconciliation,
 hypotheses and variance decomposition."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -24,11 +25,24 @@ def ds(name, columns, rows, transforms=None):
 
 
 # ------------------------------------------------------------------ values
-@pytest.mark.parametrize("raw,expected", [
-    ("£3,615,900", 3615900.0), ("(1,200)", -1200.0), ("1,200-", -1200.0), ("12.5%", 0.125),
-    ("3.6M", 3_600_000.0), ("-£1,000", -1000.0), ("USD 12", 12.0), ("1.2bn", 1.2e9), (42, 42.0),
-    ("abc", None), ("", None), ("n/a", None), (None, None),
-])
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        ("£3,615,900", 3615900.0),
+        ("(1,200)", -1200.0),
+        ("1,200-", -1200.0),
+        ("12.5%", 0.125),
+        ("3.6M", 3_600_000.0),
+        ("-£1,000", -1000.0),
+        ("USD 12", 12.0),
+        ("1.2bn", 1.2e9),
+        (42, 42.0),
+        ("abc", None),
+        ("", None),
+        ("n/a", None),
+        (None, None),
+    ],
+)
 def test_parse_number_handles_bi_and_excel_formats(raw, expected):
     assert parse_number(raw) == expected
 
@@ -38,6 +52,7 @@ def test_normalize_key_lines_up_equivalent_values():
     assert normalize_key(" Pump ") == normalize_key("pump")
     assert normalize_key("Mar") == normalize_key("March") == normalize_key("march")
     from datetime import datetime
+
     assert normalize_key(datetime(2026, 3, 1)) == normalize_key("2026-03-01")
 
 
@@ -71,8 +86,12 @@ def test_csv_with_semicolons_and_detect_header():
 
 
 def test_unpivot_transform_turns_month_columns_into_rows():
-    d = ds("wide", ["Account", "Jan", "Feb"], [{"Account": "Rev", "Jan": 1, "Feb": 2}],
-           transforms=[Transform(op="unpivot", columns=["Account"], var_name="Month", value_name="Amount")])
+    d = ds(
+        "wide",
+        ["Account", "Jan", "Feb"],
+        [{"Account": "Rev", "Jan": 1, "Feb": 2}],
+        transforms=[Transform(op="unpivot", columns=["Account"], var_name="Month", value_name="Amount")],
+    )
     assert d.column_names() == ["Account", "Month", "Amount"]
     assert d.rows == [{"Account": "Rev", "Month": "Jan", "Amount": 1}, {"Account": "Rev", "Month": "Feb", "Amount": 2}]
 
@@ -85,7 +104,11 @@ def test_canonical_tokens_strip_bi_aggregation_noise():
 
 def test_mapping_pairs_differently_named_columns():
     left = ds("L", ["Product", "Month", "Stock Value"], [{"Product": "Pump", "Month": "March", "Stock Value": 1}])
-    right = ds("R", ["Product Name", "Period", "Sum of Stock Value (GBP)"], [{"Product Name": "pump", "Period": "Mar", "Sum of Stock Value (GBP)": "£1"}])
+    right = ds(
+        "R",
+        ["Product Name", "Period", "Sum of Stock Value (GBP)"],
+        [{"Product Name": "pump", "Period": "Mar", "Sum of Stock Value (GBP)": "£1"}],
+    )
     m = suggest_mapping(left, right)
     assert {(k.left, k.right) for k in m.key_columns} == {("Product", "Product Name"), ("Month", "Period")}
     assert [(v.left, v.right) for v in m.value_columns] == [("Stock Value", "Sum of Stock Value (GBP)")]
@@ -93,8 +116,11 @@ def test_mapping_pairs_differently_named_columns():
 
 # ---------------------------------------------------------- reconciliation
 def _cfg(tol=0.0, **kw):
-    return ReconciliationConfig(key_columns=[ColumnPair(left="K", right="K")],
-                                value_columns=[ValueComparison(left="V", right="V", tolerance_abs=tol)], **kw)
+    return ReconciliationConfig(
+        key_columns=[ColumnPair(left="K", right="K")],
+        value_columns=[ValueComparison(left="V", right="V", tolerance_abs=tol)],
+        **kw,
+    )
 
 
 def test_reconciliation_classifies_rows_and_bridge_adds_up():
@@ -129,8 +155,11 @@ def test_no_keys_compares_grand_totals():
 def test_filters_restrict_rows():
     left = ds("A", ["K", "Y", "V"], [{"K": "a", "Y": 2025, "V": 1}, {"K": "a", "Y": 2026, "V": 2}])
     right = ds("B", ["K", "V"], [{"K": "a", "V": 2}])
-    cfg = ReconciliationConfig(key_columns=[ColumnPair(left="K", right="K")],
-                               value_columns=[ValueComparison(left="V", right="V")], left_filters={"Y": ["2026"]})
+    cfg = ReconciliationConfig(
+        key_columns=[ColumnPair(left="K", right="K")],
+        value_columns=[ValueComparison(left="V", right="V")],
+        left_filters={"Y": ["2026"]},
+    )
     assert reconcile_datasets(left, right, cfg, "R1").status == "MATCHED"
 
 
@@ -180,7 +209,9 @@ def test_hypothesis_period_cutoff():
     rows = [{"Month": m, "V": 10} for m in ("2026-01", "2026-02", "2026-03")]
     left = ds("A", ["Month", "V"], rows)
     right = ds("B", ["Month", "V"], rows[:2])
-    cfg = ReconciliationConfig(key_columns=[ColumnPair(left="Month", right="Month")], value_columns=[ValueComparison(left="V", right="V")])
+    cfg = ReconciliationConfig(
+        key_columns=[ColumnPair(left="Month", right="Month")], value_columns=[ValueComparison(left="V", right="V")]
+    )
     assert "timing" in [h.category for h in reconcile_datasets(left, right, cfg, "R1").hypotheses]
 
 
@@ -192,16 +223,20 @@ def test_matched_sources_say_so():
 
 # ---------------------------------------------------------------- variance
 def test_rate_volume_explains_spec_variance_exactly():
-    from tests.fakes import MockConnector
     from app.engine.datasets import rows_from_query_result
     from app.models.snapshot import FilterContext
+    from tests.fakes import MockConnector
 
     c = MockConnector()
     sets = []
     for year in ("2025", "2026"):
-        cols, rows = rows_from_query_result(c.get_visual_data("R001", "P001", "V001", [FilterContext(field="Calendar[Year]", values=[year])]))
+        cols, rows = rows_from_query_result(
+            c.get_visual_data("R001", "P001", "V001", [FilterContext(field="Calendar[Year]", values=[year])])
+        )
         sets.append(ds(year, cols, rows))
     result = rate_volume(sets[0], sets[1], ["Product"], volume_column="Quantity", value_column="Stock Value")
     assert result.total_change == pytest.approx(28_228.0)
-    assert result.rate_effect + result.volume_effect + result.interaction + result.new_or_lost == pytest.approx(28_228.0)
+    assert result.rate_effect + result.volume_effect + result.interaction + result.new_or_lost == pytest.approx(
+        28_228.0
+    )
     assert result.rate_effect == pytest.approx(8000 - 20000 + 8000 + 14100)
