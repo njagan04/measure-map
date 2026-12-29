@@ -433,18 +433,12 @@ def _report_from_zip(z: zipfile.ZipFile, warnings: list[str]) -> tuple[list[Load
 
 
 # ---------------------------------------------------------------- loaders
-def _open_pbix(path: Path):
-    from pbixray import PBIXRay
-
-    # on_disk: the decompressed model goes to a temp file, not memory — a 40 MB
-    # .pbix peaks at ~125 MB instead of ~400 MB
-    return PBIXRay(str(path), on_disk=True)
-
-
 def _load_pbix(path: Path) -> LoadedModel:
     warnings: list[str] = []
     try:
-        px = _open_pbix(path)
+        from app.connectors.part_reader import open_pbix  # pandas is slow to load: only when a .pbix is opened
+
+        px = open_pbix(path)
     except Exception as e:  # noqa: BLE001
         raise ValueError(
             f"Could not read the semantic model inside this .pbix ({e}). If the report uses a live "
