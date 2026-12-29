@@ -12,7 +12,7 @@ from pathlib import Path
 from app.connectors.look import data_url
 from app.connectors.model_file import LoadedPage
 
-WIDTH = 2400  # pixels: sharp when one visual is shown larger
+LONGEST = 2400  # pixels on the longest side: sharp when one visual is shown larger, and never a huge picture
 _lock = threading.Lock()  # pdfium does one thing at a time
 
 
@@ -45,7 +45,7 @@ def render_page(pdf: Path, index: int, size: list[float]) -> str:
         document = pypdfium2.PdfDocument(pdf)
         try:
             page = document[index]
-            picture = page.render(scale=WIDTH / page.get_width()).to_pil().convert("RGB")
+            picture = page.render(scale=LONGEST / max(*page.get_size(), 1)).to_pil().convert("RGB")
         finally:
             document.close()
     scale = min(picture.width / size[0], picture.height / size[1])

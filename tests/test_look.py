@@ -76,6 +76,9 @@ def test_real_pages_come_from_the_pdf_without_its_margins(tmp_path):
     assert picture.getpixel((5, 5))[2] > 200 and picture.getpixel((5, 5))[0] < 60
     with pytest.raises(ValueError, match="has 2 pages, but this report has 1"):
         match_pages(pdf, pages[:1])
+    Image.new("RGB", (20, 4000)).save(tmp_path / "thin.pdf")  # would be 480,000 pixels tall at full width
+    thin = render_page(tmp_path / "thin.pdf", 0, [20, 4000])
+    assert max(Image.open(io.BytesIO(base64.b64decode(thin.split(",")[1]))).size) <= 2401
     (tmp_path / "bad.pdf").write_text("no")
     with pytest.raises(ValueError, match="could not be read"):
         match_pages(tmp_path / "bad.pdf", pages)
