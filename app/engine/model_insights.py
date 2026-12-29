@@ -16,6 +16,7 @@ import re
 from collections import defaultdict
 from typing import Any
 
+from app.connectors.look import css_look
 from app.connectors.model_file import LoadedModel
 from app.engine.dax_explain import category, explain
 from app.engine.graph_store import GraphStore
@@ -182,10 +183,20 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
         for v in page["visuals"]:
             shown = lp.visuals[spots[v["id"]]]
             v["box"] = shown.box
+            v["z"] = shown.z
+            v["hidden"] = shown.hidden
+            v["parts"] = shown.parts
+            v["sort"] = shown.sort
+            v["look"] = css_look(shown.look, loaded.theme)
             v["shows"] = list(dict.fromkeys(f.label() for f in shown.group_by + shown.measures))
         page["hidden"] = lp.hidden
         page["size"] = lp.size
-        page["decorations"] = [{"type": d.visual_type, "box": d.box, "text": d.text} for d in lp.decorations if d.box]
+        page["look"] = css_look(lp.look, loaded.theme)
+        page["decorations"] = [
+            {"type": d.visual_type, "box": d.box, "text": d.text, "z": d.z, "look": css_look(d.look, loaded.theme)}
+            for d in lp.decorations
+            if d.box and not d.hidden
+        ]
         page_list.append(page)
 
     # ------------------------------------------------------ relationships
@@ -238,6 +249,7 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
         "name": loaded.name,
         "format": loaded.file_format,
         "warnings": loaded.warnings,
+        "colours": [css_look({"fill": c}, [])["fill"] for c in loaded.theme[2:8]],
         "counts": {
             "pages": len(page_list),
             "visuals": len(visuals),
