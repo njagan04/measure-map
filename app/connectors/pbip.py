@@ -317,6 +317,7 @@ class VisualDef:
     filters: list[FieldRef] = field(default_factory=list)  # visual-level filters
     conditions: list[FilterCondition] = field(default_factory=list)  # what those filters select
     filter_notes: list[str] = field(default_factory=list)  # filters that can't be applied outside Power BI
+    also_uses: list[FieldRef] = field(default_factory=list)  # titles, colour rules, field parameters, sorting...
 
 
 def _entity(expr: dict, aliases: dict[str, str] | None = None) -> str:
@@ -357,6 +358,33 @@ def _field_ref(field_json: dict, aliases: dict[str, str] | None = None) -> Field
         level = field_json["HierarchyLevel"].get("Level", "")
         return FieldRef(entity=entity, property=level, kind="column")
     return None
+
+
+def other_fields(raw: Any, visual: VisualDef, aliases: dict[str, str] | None = None) -> list[FieldRef]:
+    """Fields a visual relies on without showing them: a measure as its title,
+    a colour rule, a field parameter, the sort order. A `selector` only says
+    which data point some formatting belongs to, so it isn't a use."""
+    known = {f.label() for f in visual.measures + visual.group_by + visual.filters}
+    out: dict[str, FieldRef] = {}
+
+    def walk(node: Any, aliases: dict[str, str]) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item, aliases)
+        elif isinstance(node, dict):
+            if isinstance(node.get("From"), list):
+                aliases = {**aliases, **{f.get("Name"): f["Entity"] for f in node["From"] if f.get("Entity")}}
+            for kind in ("Measure", "Column", "HierarchyLevel"):
+                if isinstance(node.get(kind), dict):
+                    ref = _field_ref({kind: node[kind]}, aliases)
+                    if ref and ref.entity and ref.property and ref.label() not in known:
+                        out.setdefault(ref.label(), ref)
+            for key, value in node.items():
+                if key != "selector":
+                    walk(value, aliases)
+
+    walk(raw, aliases or {})
+    return list(out.values())
 
 
 def filter_fields(filters: list, aliases: dict[str, str] | None = None) -> list[FieldRef]:
@@ -488,6 +516,7 @@ def parse_visual_json(visual_id: str, raw: dict) -> VisualDef:
     raw_filters = raw.get("filterConfig", {}).get("filters", [])
     definition.filters = filter_fields(raw_filters)
     definition.conditions, definition.filter_notes = filter_conditions(raw_filters)
+    definition.also_uses = other_fields([visual, raw_filters], definition)
     if definition.title == visual_id and definition.measures:
         definition.title = ", ".join(m.output_name() for m in definition.measures)
     return definition

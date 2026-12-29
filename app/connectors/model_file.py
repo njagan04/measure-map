@@ -55,6 +55,7 @@ from app.connectors.pbip import (
     filter_conditions,
     filter_fields,
     measure_id,
+    other_fields,
     parse_visual_json,
 )
 from app.engine.dax import extract_references
@@ -353,6 +354,7 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], FilterSet]:
                 (visual.measures if ref.kind in ("measure", "aggregation") else visual.group_by).append(ref)
             own = filters_of(vc)
             visual.filters, visual.conditions, visual.filter_notes = own.fields, own.conditions, own.notes
+            visual.also_uses = other_fields(single, visual, aliases)
             visual.title = _legacy_title(single) or ""
             page.visuals.append(visual)
         pages.append(page)
@@ -924,6 +926,7 @@ def model_from_snapshot(data: dict) -> LoadedModel:
             filters=[ref(x) for x in d.get("filters", [])],
             conditions=[cond(x) for x in d.get("conditions", [])],
             filter_notes=d.get("filter_notes", []),
+            also_uses=[ref(x) for x in d.get("also_uses", [])],
         )
 
     return LoadedModel(
@@ -1120,7 +1123,7 @@ class ModelFileConnector(BIConnector):
         ]
         out = []
         for v in page.visuals:
-            ids = list(dict.fromkeys(self.field_id(f) for f in v.measures + v.group_by))
+            ids = list(dict.fromkeys(self.field_id(f) for f in v.measures + v.group_by + v.also_uses))
             filters = list(dict.fromkeys([self.field_id(f) for f in v.filters] + shared))
             # what the dashboard actually shows: the visual's own selections plus page- and report-level ones
             conditions = v.conditions + page.filters.conditions + report.conditions
