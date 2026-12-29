@@ -1,4 +1,4 @@
 pydantic>=2.6
 openpyxl>=3.1
-pbixray>=0.15.6,<0.16   # row counts and relationships read its internal metadata
+pbixray==0.15.6   # part_reader.py and model_file.py use its internals: check both before raising it
 pywebview>=6.2          # the window (Windows' own WebView2)
