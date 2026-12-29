@@ -146,7 +146,7 @@ def test_the_page_never_builds_html_from_names():
 
 
 def test_the_browser_version_only_answers_its_own_page(tmp_path, bim):
-    server = make_server(Api(tmp_path / "data", bim), port=0)
+    server = make_server(Api(tmp_path / "data", bim), "secret", port=0)
     threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def ask(verb, path, body=None, **headers):
@@ -155,12 +155,14 @@ def test_the_browser_version_only_answers_its_own_page(tmp_path, bim):
         reply = connection.getresponse()
         return reply.status, reply.read().decode()
 
-    ours = {"X-Measure-Map": "1"}
+    ours = {"X-Measure-Map": "secret"}
     try:
         assert "bridge.js" in ask("GET", "/")[1]
         assert json.loads(ask("POST", "/api/start", "[]", **ours)[1])["counts"]["measures"] == 1
         assert ask("POST", "/api/trace", '["[Nothing]"]', **ours)[0] == 400
-        assert ask("POST", "/api/recent", "[]")[0] == 403  # another website cannot add the header
+        assert ask("POST", "/api/recent", "[]")[0] == 403
+        assert ask("POST", "/api/recent", "[]", **{"X-Measure-Map": "wrong"})[0] == 403
+        assert "secret" not in ask("GET", "/")[1] + ask("GET", "/bridge.js")[1]
         assert ask("GET", "/", Host="evil.example")[0] == 403
         assert ask("POST", "/api/_load", '["C:/x.pbix"]', **ours)[0] == 403
         assert ask("GET", "/../main.py")[0] == 404

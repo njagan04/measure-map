@@ -6,7 +6,9 @@ Files are still picked in a Windows dialog and read where they are: nothing is u
 
 from __future__ import annotations
 
+import hmac
 import json
+import secrets
 import subprocess
 import sys
 import webbrowser
@@ -21,9 +23,11 @@ METHODS = {
     *("compare_pick", "compare", "export_compare"),
 }
 TYPES = {".html": "text/html", ".css": "text/css", ".js": "text/javascript"}
+# The key comes in the address after #, which is never sent or logged; a reload finds it in this tab's storage
 BRIDGE = """"use strict";
+if (location.hash) { sessionStorage.setItem("key", location.hash.slice(1)); history.replaceState(null, "", "/"); }
 window.pywebview = { api: new Proxy({}, { get: (_, method) => async (...args) => {
-  const reply = await fetch("/api/" + method, { method: "POST", headers: { "X-Measure-Map": "1" }, body: JSON.stringify(args) })
+  const reply = await fetch("/api/" + method, { method: "POST", headers: { "X-Measure-Map": sessionStorage.getItem("key") || "" }, body: JSON.stringify(args) })
     .catch(() => { throw new Error("Measure Map has stopped. Start it again."); });
   const body = await reply.json();
   if (!reply.ok) throw new Error(body.error);
@@ -59,7 +63,9 @@ class WebApi(Api):
         return Path(done.stdout) if done.stdout else None
 
 
-def make_server(api: Api, port: int = PORT) -> ThreadingHTTPServer:
+def make_server(api: Api, key: str, port: int = PORT) -> ThreadingHTTPServer:
+    """`key` is new on every start. Without it other programs and users on this computer get nothing."""
+
     class Handler(BaseHTTPRequestHandler):
         def _send(self, status: int, body: bytes, kind: str) -> None:
             self.send_response(status)
@@ -97,9 +103,9 @@ def make_server(api: Api, port: int = PORT) -> ThreadingHTTPServer:
         def do_POST(self) -> None:
             args = self.rfile.read(int(self.headers.get("Content-Length") or 0))
             method = self.path.removeprefix("/api/")
-            # a browser never sends this header from another website without asking first
-            if not self._ours() or self.headers.get("X-Measure-Map") != "1" or method not in METHODS:
-                return self._json(403, {"error": "Not allowed."})
+            given = self.headers.get("X-Measure-Map", "")
+            if not self._ours() or not hmac.compare_digest(given.encode(), key.encode()) or method not in METHODS:
+                return self._json(403, {"error": "Open Measure Map from the link it shows when it starts."})
             try:
                 self._json(200, getattr(api, method)(*json.loads(args)))
             except Exception as e:  # shown to the person, as the window does
@@ -112,8 +118,9 @@ def make_server(api: Api, port: int = PORT) -> ThreadingHTTPServer:
 
 
 def main() -> None:
-    server = make_server(WebApi(data_folder(), Path(sys.argv[1]) if len(sys.argv) > 1 else None))
-    url = f"http://127.0.0.1:{server.server_port}/"
+    key = secrets.token_urlsafe(32)
+    server = make_server(WebApi(data_folder(), Path(sys.argv[1]) if len(sys.argv) > 1 else None), key)
+    url = f"http://127.0.0.1:{server.server_port}/#{key}"
     print(f"Measure Map is running at {url} (Ctrl+C to stop)", flush=True)
     webbrowser.open(url)
     try:
