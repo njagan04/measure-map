@@ -28,8 +28,11 @@ print(filedialog.askopenfilename(parent=root, title="Open a Power BI file",
 def is_local(request: Request) -> bool:
     """A caller on this machine, an address that says so (a website can point
     its own name at 127.0.0.1), and a page served from this machine (any website
-    can send requests to localhost; browsers name the sending page in Origin)."""
+    can send requests to localhost; browsers name the sending page in Origin, or
+    for images and links only say that it is another site)."""
     origin = request.headers.get("origin")
+    if origin is None and request.headers.get("sec-fetch-site") == "cross-site":
+        return False
     return (request.client is not None and request.client.host in _LOOPBACK
             and request.url.hostname in ("localhost", *_LOOPBACK)
             and (origin is None or urlsplit(origin).hostname in ("localhost", *_LOOPBACK)))
@@ -38,6 +41,11 @@ def is_local(request: Request) -> bool:
 def require_local(request: Request) -> None:
     if not is_local(request):
         raise HTTPException(403, "Measure Map only answers to its own page on this computer.")
+
+
+def is_network_path(path: str) -> bool:
+    """\\\\server\\share and the like: just looking at one sends that server the person's Windows sign-in."""
+    return path.strip(' "').replace("/", "\\").startswith("\\\\")
 
 
 def pick_model_file() -> Optional[str]:

@@ -19,6 +19,7 @@ for visual bindings.
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,6 +42,7 @@ from app.connectors.base import (
     make_relationship,
 )
 from app.engine.dax import extract_references
+from app.errors import NotFoundError
 from app.models.graph import CapabilityStatus
 from app.models.snapshot import FilterContext
 
@@ -465,9 +467,12 @@ class PbipProject:
             try:
                 ref = json.loads(pbir.read_text(encoding="utf-8")).get("datasetReference", {}).get("byPath", {}).get("path")
                 if ref:
-                    candidate = (report_dir / ref).resolve()
-                    if candidate.exists():
-                        return candidate
+                    # the project file isn't trusted: compare names, never look at the path it gives
+                    # (\\server\share would send that server the person's Windows sign-in)
+                    wanted = Path(os.path.normpath(report_dir / ref))
+                    for m in self.model_dirs:
+                        if Path(os.path.normpath(m)) == wanted:
+                            return m
             except json.JSONDecodeError:
                 pass
         same = [m for m in self.model_dirs if self.stem(m) == self.stem(report_dir)]
@@ -492,7 +497,10 @@ class PbipProject:
         return found
 
     def visuals(self, report_dir: Path, page_id: str) -> list[VisualDef]:
-        visuals_dir = report_dir / "definition" / "pages" / page_id / "visuals"
+        pages_dir = report_dir / "definition" / "pages"
+        if not pages_dir.exists() or page_id not in {p.name for p in pages_dir.iterdir()}:
+            raise NotFoundError(f"page {page_id} not found")
+        visuals_dir = pages_dir / page_id / "visuals"
         out = []
         if not visuals_dir.exists():
             return out
