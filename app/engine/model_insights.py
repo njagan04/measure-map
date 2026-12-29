@@ -188,6 +188,15 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
             v["parts"] = shown.parts
             v["sort"] = shown.sort
             v["look"] = css_look(shown.look, loaded.theme)
+            v["filter_from"] = {  # where a filter is set; the closest place wins
+                f.label(): place
+                for place, fields in (
+                    ("report", loaded.report_filters),
+                    ("page", lp.filters),
+                    ("visual", shown.filters),
+                )
+                for f in fields
+            }
             v["shows"] = list(dict.fromkeys(f.label() for f in shown.group_by + shown.measures))
         page["hidden"] = lp.hidden
         page["size"] = lp.size

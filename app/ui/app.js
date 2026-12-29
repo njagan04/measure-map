@@ -260,6 +260,23 @@ function cardsOf(nodes, laneOf) {
   return lanes;
 }
 
+/**
+ * How far each measure is from what is in focus: 1 is next to it, 2 is only reached through another measure, and so on.
+ * `side` is the end of an edge the measure itself is on.
+ */
+function levels(nodes, edges, side) {
+  const ids = new Set(nodes.filter((n) => n.type === "MEASURE").map((n) => n.id)), other = side === "from" ? "to" : "from";
+  const next = Map.groupBy(edges.filter((e) => ids.has(e.from) && ids.has(e.to)), (e) => e[side]), found = new Map();
+  const level = (id) => {
+    if (!found.has(id)) {
+      found.set(id, 1); // measures that name each other end here
+      found.set(id, 1 + Math.max(0, ...(next.get(id) || []).map((e) => level(e[other]))));
+    }
+    return found.get(id);
+  };
+  ids.forEach(level);
+  return found;
+}
 function laneEl(title, cards, tag) {
   return h("div", { class: "lane" }, h("h3", {}, title), cards.map((c) =>
     h("div", { class: `card ${c.id === "?" ? "gone" : ""}` },
@@ -312,10 +329,6 @@ function wires(board, edges) {
       const old = out.get(d);
       out.set(d, { hot, filter: e.filter && (old?.filter ?? true), edges: [...(old?.edges || []), e] });
     }
-    svg.setAttribute("width", 0); // or its old size would count as content
-    svg.setAttribute("height", 0);
-    svg.setAttribute("width", board.scrollWidth);
-    svg.setAttribute("height", board.scrollHeight);
     svg.replaceChildren(...[...out].sort((a, b) => !!a[1].hot - !!b[1].hot).flatMap(([d, x]) => [
       h("path", { d, class: `link ${x.filter ? "filter" : ""} ${x.hot ? "near" : near ? "far" : ""}` }),
       h("path", { d, class: "hit", onclick: (e) => { e.stopPropagation(); follow(x.edges, e); } })]));
@@ -392,28 +405,30 @@ function renderVisual() {
   const v = info.get(focus.id);
   const direct = new Map(focus.edges.filter((e) => e.to === v.id).map((e) => [e.from, e]));
   const shown = new Set(v.shows);
-  const lanes = cardsOf(focus.nodes, (n) => (n.type === "MEASURE" ? "Measures" : "Tables and columns"));
+  const level = levels(focus.nodes, focus.edges, "from");
+  const lanes = cardsOf(focus.nodes, (n) => level.get(n.id) ?? 0); // 0: tables and columns
   // a column that the visual adds up itself has no measure: show the sum it makes, between the column and the visual
   const own = new Map();
   for (const p of v.parts) {
     const c = p.function && info.get(p.id);
     if (c) own.set(`${p.function}('${info.get(c.table).name}'[${c.name}])`, { id: `${p.function}('${info.get(c.table).name}'[${c.name}])`, name: p.name, type: "MEASURE", opens: p.id });
   }
-  if (own.size) lanes.set("Measures", [{ id: "?own", name: "Worked out in this visual", plain: true, rows: [...own.values()] }, ...(lanes.get("Measures") || [])]);
+  if (own.size) lanes.set(1, [{ id: "?own", name: "Worked out in this visual", plain: true, rows: [...own.values()] }, ...(lanes.get(1) || [])]);
   const summed = new Map([...own.values()].map((o) => [o.opens, o.id]));
   const edges = focus.edges.flatMap((e) => (e.to === v.id && !e.filter && summed.has(e.from) ? [{ ...e, to: summed.get(e.from) }, { ...e, from: summed.get(e.from) }] : [e]));
-  const tag = (n) => (n.opens ? null : !direct.has(n.id) ? (n.type === "MEASURE" ? "indirect" : null) : shown.has(n.id) ? null : direct.get(n.id).filter ? "filter" : "title or format");
+  const tag = (n) => (n.opens ? null : !direct.has(n.id) ? (level.get(n.id) === 1 ? "indirect" : null) : shown.has(n.id) ? null : direct.get(n.id).filter ? `${v.filter_from[n.id] || "visual"} filter` : "title or format");
   const count = (type) => [...direct.keys()].filter((id) => (info.get(id)?.type ?? "MISSING") === type).length;
-  const gone = count("MISSING"), [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], room = Math.max(340, Math.min(540, $("view").clientWidth - 76 - lanes.size * 220));
+  const gone = count("MISSING"), [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], room = Math.max(300, Math.min(540, $("view").clientWidth - 76 - lanes.size * 220));
   const scale = Math.min(room / w, 420 / height, 1.7);
   const stage = h("div", { class: "stage", "data-node": v.id, css: { width: `${w * scale}px`, height: `${height * scale}px` } }, visualBox({ ...v, box: [0, 0, w, height] }, { css: null }));
   stage.firstChild.style.transform = `scale(${scale})`;
   const board = h("div", { class: "board" },
-    ["Tables and columns", "Measures"].filter((l) => lanes.has(l)).map((l) => laneEl(l, lanes.get(l), tag)),
+    [...lanes.keys()].sort((a, b) => (b || 99) - (a || 99)).map((l) => laneEl(l > 1 ? "Measures behind them" : l ? "Measures" : "Tables and columns", lanes.get(l), tag)),
     h("div", { class: "right" }, stage, h("div", { class: "facts" },
       h("p", {}, `Uses ${plural(count("MEASURE"), "measure")} and ${plural(count("COLUMN"), "column")}.`),
       own.size > 0 && h("p", {}, "It adds up a column itself, without a written measure. The Query pane shows the DAX that does the same."),
       gone > 0 && h("p", { class: "bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`),
+      [...direct.values()].some((e) => e.filter) && h("p", {}, h("span", { class: "dotted" }), "Dotted line: the field is in the Filters pane. It can limit the data, but it is not part of the calculation."),
       h("p", { class: "soft" }, "Click a field to see only that one here. The Data list on the right shows everywhere it is used."))));
   $("view").replaceChildren(h("div", { class: "sheet" }, header(v.title, `Visual on ${v.page.name}`, "Built from  →"), board));
   wires(board, edges);
@@ -438,9 +453,11 @@ const language = (x) => (x.type === "TABLE" && x.kind !== "calculated" && x.kind
 function renderField() {
   const x = info.get(focus.id);
   const direct = new Set(focus.edges.filter((e) => e.from === x.id).map((e) => e.to));
-  const up = cardsOf(focus.nodes.filter((n) => n.side === "up"), () => "Built from");
+  const above = focus.nodes.filter((n) => n.side === "up"), upLevel = levels(above, focus.edges, "from");
+  const up = cardsOf(above, (n) => upLevel.get(n.id) ?? 0);
   const own = x.type === "TABLE" ? new Set(x.columns.map((c) => c.id)) : new Set();
-  const down = cardsOf(focus.nodes.filter((n) => n.side !== "up" && n.id !== x.id && !own.has(n.id)), () => "Used by");
+  const below = focus.nodes.filter((n) => n.side !== "up" && n.id !== x.id && !own.has(n.id)), downLevel = levels(below, focus.edges, "to");
+  const down = cardsOf(below, (n) => downLevel.get(n.id) ?? 1);
   const users = new Set(focus.nodes.filter((n) => n.type === "VISUAL" && n.side === "down").map((n) => n.id));
   const maybe = new Set(focus.impact.maybe.map((n) => n.id));
   const pagesOf = (ids) => model.pages.map((p) => ({ p, visuals: p.visuals.filter((v) => ids.has(v.id)) })).filter((g) => g.visuals.length);
@@ -455,7 +472,7 @@ function renderField() {
   };
   const risk = focus.impact.risk;
   const board = h("div", { class: "board" },
-    up.has("Built from") && laneEl("Built from", up.get("Built from")),
+    [...up.keys()].sort((a, b) => (b || 99) - (a || 99)).map((l) => laneEl(l > 1 ? "Measures behind them" : "Built from", up.get(l))),
     h("div", { class: "lane self" }, h("h3", {}, x.type === "MEASURE" ? "This measure" : x.type === "TABLE" ? "This table" : "This column"),
       h("div", { class: "card me", "data-node": x.id },
         h("div", { class: "fact-head" }, icon(x.type), h("b", {}, x.name)),
@@ -466,7 +483,7 @@ function renderField() {
         h("p", {}, h("span", { class: `risk ${risk}` }, `${risk.toLowerCase()} risk to change`)),
         h("p", {}, users.size ? `${plural(users.size, "visual")} on ${plural(pages.length, "page")} would change with it.` : "No visual in this report uses it."),
         focus.impact.joins.length > 0 && [h("b", {}, "Relationships"), focus.impact.joins.map((j) => h("p", { class: "soft" }, j))])),
-    down.has("Used by") && laneEl("Used by", down.get("Used by")),
+    [...down.keys()].sort((a, b) => a - b).map((l) => laneEl(l > 1 ? "Used by those" : "Used by", down.get(l))),
     (pages.length || also.length) > 0 && h("div", { class: "lane pages" }, pages.length > 0 && [h("h3", {}, "Visuals that show it"), pages.map((g) => result(g, true))], also.length > 0 && [h("h3", {}, "May be affected through a relationship"), also.map((g) => result(g, false))]));
   $("view").replaceChildren(h("div", { class: "sheet" }, header(x.name, x.type === "TABLE" ? "Table" : `${x.type === "MEASURE" ? "Measure" : "Column"} in ${info.get(x.table)?.name}`, users.size ? "Click a visual to open it" : ""), board));
   const home = (id) => (own.has(id) ? x.id : id); // a table's columns are the table itself here

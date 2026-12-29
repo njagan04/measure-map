@@ -106,8 +106,9 @@ input, select { width: 100%; padding: 6px 8px; border: 1px solid #c8c6c4; border
 .hint { margin-left: auto; flex: none; }
 .tool { border: 1px solid #c8c6c4; border-radius: 3px; padding: 5px 11px; background: #fff; flex: none; }
 .tool:hover:enabled { background: var(--back); }
-.board { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; gap: 36px; padding: 8px 18px 24px; align-items: flex-start; }
-.lines { position: absolute; left: 0; top: 0; pointer-events: none; }
+.board { position: relative; flex: 1; min-height: 0; overflow: auto; display: flex; gap: 25px; padding: 8px 18px 24px; align-items: flex-start; }
+.lines { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; } /* no size: lines never make the board scroll */
+.dotted { display: inline-block; width: 26px; margin-right: 7px; border-top: 2px dashed #a19f9d; vertical-align: middle; }
 .lane { flex: 1 1 180px; min-width: 150px; max-width: 280px; display: flex; flex-direction: column; gap: 12px; }
 .lane h3 { margin: 4px 0 0; }
 .card { position: relative; background: #fff; border: 1px solid #d2d0ce; border-radius: 4px; box-shadow: 0 1px 3px #0000000d; overflow: hidden; }
@@ -134,7 +135,7 @@ input, select { width: 100%; padding: 6px 8px; border: 1px solid #c8c6c4; border
 .pop button { font-weight: 600; }
 .pop button:hover { color: #0f6cbd; text-decoration: underline; }
 
-.right { min-width: 0; position: sticky; top: 8px; right: 0; flex: 1 0 340px; max-width: 560px; margin-left: auto; display: flex; flex-direction: column; gap: 14px; align-self: flex-start; }
+.right { min-width: 0; position: sticky; top: 8px; right: 0; flex: 1 0 300px; max-width: 560px; margin-left: auto; display: flex; flex-direction: column; gap: 14px; align-self: flex-start; }
 .stage { position: relative; margin: 0 auto; border-radius: 5px; box-shadow: 0 0 0 2px #118dff, 0 10px 28px #0002; background: #fff; overflow: hidden; }
 .stage .visual { transform-origin: 0 0; border-color: transparent; }
 .facts { background: #fff; border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px; }
