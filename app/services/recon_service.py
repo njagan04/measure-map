@@ -15,6 +15,7 @@ from app.engine import investigation as inv_engine
 from app.engine.data_reconciliation import reconcile_datasets
 from app.engine.datasets import build_dataset, rows_from_query_result
 from app.engine.mapping import suggest_mapping
+from app.local import clean_path
 from app.models.data_reconciliation import (
     DataReconciliation,
     MappingSuggestion,
@@ -105,7 +106,7 @@ def link_model_file(store: Store, path: str) -> FileRecord:
     """Open a Power BI file where it is on this computer: no copy, no size
     limit. Its bytes are never under upload_dir, which is the only place
     files are deleted from, so nothing here can remove the original."""
-    source = Path(path.strip().strip('"'))
+    source = Path(clean_path(path))
     if source.suffix.lower() not in MODEL_EXTENSIONS - {".zip"}:  # a zip would be unpacked next to the original
         raise FileReadError(f"'{source.name}' can't be opened in place. Choose a .pbix, .pbit or .bim file.")
     if not source.is_absolute() or not source.is_file():

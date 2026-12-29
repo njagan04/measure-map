@@ -6,6 +6,7 @@ page is never told where a chosen file is.
 
 from __future__ import annotations
 
+import string
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -46,9 +47,15 @@ def require_local(request: Request) -> None:
         raise HTTPException(403, "Measure Map only answers to its own page on this computer.")
 
 
+def clean_path(path: str) -> str:
+    """A pasted path without the quotes and spaces around it. Checking and opening must both use
+    this one: a difference between them lets a path through that was never checked."""
+    return path.strip('"' + string.whitespace)
+
+
 def is_network_path(path: str) -> bool:
     """\\\\server\\share and the like: just looking at one sends that server the person's Windows sign-in."""
-    return path.strip(' "').replace("/", "\\").startswith("\\\\")
+    return clean_path(path).replace("/", "\\").startswith("\\\\")
 
 
 def pick_model_file() -> str | None:
