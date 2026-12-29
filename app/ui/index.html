@@ -15,22 +15,21 @@
     </header>
     <main id="main">
       <nav class="rail" aria-label="Views">
-        <button data-view="lineage"><svg viewBox="0 0 24 24"><path d="M3 9h5v6H3zM16 3h5v6h-5zM16 15h5v6h-5zM8 12h4M16 6h-4v12h4" /></svg>Lineage</button>
-        <button data-view="model"><svg viewBox="0 0 24 24"><path d="M3 4h18v16H3zM3 10h18M10 10v10" /></svg>Model</button>
+        <button data-view="report"><svg viewBox="0 0 24 24"><path d="M4 20V10h4v10M10 20V4h4v16M16 20v-7h4v7M3 20h18" /></svg>Report</button>
+        <button data-view="model"><svg viewBox="0 0 24 24"><path d="M3 4h7v6H3zM14 14h7v6h-7zM10 7h7v7" /></svg>Model</button>
         <button data-view="compare"><svg viewBox="0 0 24 24"><path d="M12 3v18M5 7h14M5 7l-3 7h6zM19 7l-3 7h6zM8 21h8" /></svg>Reconcile</button>
       </nav>
-      <aside id="explorer" class="pane" aria-label="Report and data">
-        <input id="search" type="search" placeholder="Search pages, visuals, measures, columns" aria-label="Search" />
-        <h2>Report</h2>
-        <div id="report" class="tree"></div>
-        <h2>Data</h2>
-        <div id="data" class="tree"></div>
-      </aside>
       <section id="view"></section>
-      <aside id="details" class="pane" aria-label="Details"></aside>
+      <aside id="data" aria-label="Data">
+        <h2>Data</h2>
+        <input id="search" type="search" placeholder="Search measures and columns" aria-label="Search measures and columns" />
+        <div id="tree"></div>
+      </aside>
     </main>
+    <nav id="tabs" aria-label="Pages"></nav>
     <div id="busy" role="status" hidden></div>
     <div id="toast" role="alert" hidden></div>
+    <script src="sketch.js"></script>
     <script src="app.js"></script>
   </body>
 </html>

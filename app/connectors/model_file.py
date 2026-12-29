@@ -42,7 +42,9 @@ from app.connectors.pbip import (
     filter_fields,
     measure_id,
     other_fields,
-    parse_visual_json,
+    page_boxes,
+    parse_visuals,
+    text_of,
 )
 from app.engine.dax import extract_references
 from app.engine.powerquery import parse_m
@@ -73,7 +75,18 @@ class LoadedPage:
     visuals: list[VisualDef] = field(default_factory=list)
     filters: list[FieldRef] = field(default_factory=list)
     hidden: bool = False
-    other_visuals: int = 0  # shapes, text boxes, images, buttons
+    decorations: list[VisualDef] = field(default_factory=list)  # shapes, text boxes, images, buttons
+    size: list[float] = field(default_factory=lambda: [1280.0, 720.0])
+
+    def add(self, visual: VisualDef) -> None:
+        shows = visual.measures or visual.group_by or visual.also_uses
+        (self.visuals if shows else self.decorations).append(visual)
+
+
+def _page_size(meta: dict) -> list[float]:
+    width, height = meta.get("width"), meta.get("height")
+    usable = all(isinstance(v, int | float) and v > 0 for v in (width, height))
+    return [float(width), float(height)] if usable else [1280.0, 720.0]
 
 
 @dataclass
@@ -255,17 +268,16 @@ def _pbir_report(z: zipfile.ZipFile, prefix: str = "Report/definition/") -> tupl
                 name=meta.get("displayName", m.group(1)),
                 filters=filter_fields(meta.get("filterConfig", {}).get("filters", [])),
                 hidden=meta.get("visibility") == "HiddenInViewMode",
+                size=_page_size(meta),
             )
+    raws: dict[str, dict[str, dict]] = {}
     for n in names:
         m = re.match(rf"{re.escape(prefix)}pages/([^/]+)/visuals/([^/]+)/visual\.json$", n)
-        if not m or m.group(1) not in pages:
-            continue
-        raw = json.loads(z.read(n))
-        visual = parse_visual_json(m.group(2), raw)
-        if visual.measures or visual.group_by or visual.also_uses:
-            pages[m.group(1)].visuals.append(visual)
-        else:
-            pages[m.group(1)].other_visuals += 1
+        if m and m.group(1) in pages:
+            raws.setdefault(m.group(1), {})[m.group(2)] = json.loads(z.read(n))
+    for page_id, visuals in raws.items():
+        for visual in parse_visuals(visuals):
+            pages[page_id].add(visual)
     ordered = sorted(pages.values(), key=lambda p: order.index(p.id) if p.id in order else len(order))
     return ordered, report_filters
 
@@ -301,19 +313,26 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
             name=section.get("displayName", section.get("name", "")),
             filters=filters_of(section),
             hidden=section.get("visibility") == 1,
+            size=_page_size(section),
         )
-        for vc in section.get("visualContainers", []):
+        configs: dict[str, tuple[dict, dict]] = {}
+        for i, vc in enumerate(section.get("visualContainers", [])):
             try:
                 config = json.loads(vc.get("config", "{}"))
             except json.JSONDecodeError:
                 continue
+            configs[config.get("name") or f"{page.id}-{i}"] = (config, vc)
+        boxes = page_boxes({n: (vc, config.get("parentGroupName")) for n, (config, vc) in configs.items()})
+        for name, box in boxes.items():
+            config, vc = configs[name]
             single = config.get("singleVisual")
-            query = (single or {}).get("prototypeQuery") or {}
-            if not single or not query.get("Select"):
-                page.other_visuals += 1
-                continue
+            if not single:
+                continue  # a group: it only moves what is in it
+            query = single.get("prototypeQuery") or {}
             aliases = {f.get("Name"): f.get("Entity") for f in query.get("From", [])}
-            visual = VisualDef(id=config.get("name", ""), title="", visual_type=single.get("visualType", "unknown"))
+            visual = VisualDef(
+                id=name, title="", visual_type=single.get("visualType", "unknown"), box=box, text=text_of(single)
+            )
             for select in query.get("Select", []):
                 ref = _field_ref(select, aliases)
                 if ref is None:
@@ -322,7 +341,7 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
             visual.filters = filters_of(vc)
             visual.also_uses = other_fields(single, visual, aliases)
             visual.title = _legacy_title(single) or ""
-            page.visuals.append(visual)
+            page.add(visual)
         pages.append(page)
     return pages, filters_of(layout)
 
@@ -758,16 +777,12 @@ def _load_pbip(path: Path) -> LoadedModel:
         definition = report_dir / "definition"
         legacy = report_dir / "report.json"
         if (definition / "pages").exists():
-            report_filters = _pbip_filters(definition / "report.json")
+            report_filters = _filters_in(_read_json(definition / "report.json"))
             for page_id, page_name in project.pages(report_dir):
-                page = LoadedPage(
-                    id=page_id, name=page_name, filters=_pbip_filters(definition / "pages" / page_id / "page.json")
-                )
+                meta = _read_json(definition / "pages" / page_id / "page.json")
+                page = LoadedPage(id=page_id, name=page_name, filters=_filters_in(meta), size=_page_size(meta))
                 for v in project.visuals(report_dir, page_id):
-                    if v.measures or v.group_by or v.also_uses:
-                        page.visuals.append(v)
-                    else:
-                        page.other_visuals += 1
+                    page.add(v)
                 pages.append(page)
         elif legacy.exists():
             pages, report_filters = _legacy_layout(json.loads(legacy.read_text(encoding="utf-8-sig")))
@@ -777,10 +792,12 @@ def _load_pbip(path: Path) -> LoadedModel:
     return _assemble(path.stem, "pbip", raw, pages, report_filters, warnings)
 
 
-def _pbip_filters(path: Path) -> list[FieldRef]:
-    if not path.exists():
-        return []
-    return filter_fields(json.loads(path.read_text(encoding="utf-8-sig")).get("filterConfig", {}).get("filters", []))
+def _read_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8-sig")) if path.exists() else {}
+
+
+def _filters_in(meta: dict) -> list[FieldRef]:
+    return filter_fields(meta.get("filterConfig", {}).get("filters", []))
 
 
 _LOADERS = {".pbix": _load_pbix, ".pbit": _load_pbit, ".bim": _load_bim, ".pbip": _load_pbip}

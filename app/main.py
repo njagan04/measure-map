@@ -35,6 +35,11 @@ def data_folder() -> Path:
     return Path(custom) if custom else Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Measure Map"
 
 
+def safe_name(name: str) -> str:
+    """A file name Windows accepts, from a name in the report."""
+    return "".join("_" if c in '<>:"/\\|?*' or ord(c) < 32 else c for c in name)[:100]
+
+
 class Api:
     """What the page can call. Names starting with _ are not reachable from it."""
 
@@ -162,9 +167,8 @@ class Api:
     def _save_as(self, name: str) -> Path | None:
         import webview
 
-        safe = "".join("_" if c in '<>:"/\\|?*' or ord(c) < 32 else c for c in name)[:100]
         picked = self._window.create_file_dialog(
-            webview.FileDialog.SAVE, save_filename=f"{safe}.xlsx", file_types=("Excel file (*.xlsx)",)
+            webview.FileDialog.SAVE, save_filename=f"{safe_name(name)}.xlsx", file_types=("Excel file (*.xlsx)",)
         )
         if not picked:
             return None

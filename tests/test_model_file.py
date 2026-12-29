@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from app.connectors.base import make_relationship
 from app.connectors.pbip import (
+    page_boxes,
     parse_tmdl_relationships,
     parse_visual_json,
 )
@@ -137,3 +138,17 @@ def test_a_visual_uses_what_its_title_colours_and_parameters_name():
     )
     assert [f.property for f in visual.measures] == ["Total"]
     assert {f.property for f in visual.also_uses} == {"Pick a KPI", "Colour", "Title"}
+
+
+def test_a_visual_is_placed_inside_its_group_and_a_group_loop_ends():
+    boxes = page_boxes(
+        {
+            "chart": ({"x": 10, "y": 5, "z": 2, "width": 100, "height": 50}, "inner"),
+            "inner": ({"x": 20, "y": 20, "z": 1}, "outer"),
+            "outer": ({"x": 300, "y": 100, "z": 0}, None),
+            "loop": ({"x": 1, "y": 1, "z": 9}, "loop"),
+        }
+    )
+    assert boxes["chart"] == [330, 125, 100, 50]
+    assert boxes["loop"][:2] == [1, 1]
+    assert list(boxes) == ["outer", "inner", "chart", "loop"]  # back to front

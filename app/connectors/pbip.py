@@ -290,6 +290,37 @@ class VisualDef:
     group_by: list[FieldRef] = field(default_factory=list)  # category / rows / axis columns
     filters: list[FieldRef] = field(default_factory=list)  # visual-level filters
     also_uses: list[FieldRef] = field(default_factory=list)  # titles, colour rules, field parameters, sorting...
+    box: list[float] = field(default_factory=list)  # x, y, width, height on the page
+    text: str = ""  # what a text box says
+
+
+def page_boxes(items: dict[str, tuple[dict, str | None]]) -> dict[str, list[float]]:
+    """Where each item sits on its page, from name -> (position, name of its
+    group). Items are drawn from back to front in the order returned."""
+
+    def number(position: dict, key: str) -> float:
+        value = position.get(key)
+        return float(value) if isinstance(value, int | float) else 0.0
+
+    out = {}
+    for name in sorted(items, key=lambda n: number(items[n][0], "z")):
+        position, group = items[name]
+        x, y = number(position, "x"), number(position, "y")
+        seen = {name}
+        while group in items and group not in seen:  # a position is relative to the group around it
+            seen.add(group)
+            x, y, group = x + number(items[group][0], "x"), y + number(items[group][0], "y"), items[group][1]
+        out[name] = [round(v, 1) for v in (x, y, number(position, "width"), number(position, "height"))]
+    return out
+
+
+def text_of(visual: dict) -> str:
+    """The words in a text box."""
+    try:
+        paragraphs = visual["objects"]["general"][0]["properties"]["paragraphs"]
+        return "\n".join("".join(str(r.get("value", "")) for r in p.get("textRuns", [])) for p in paragraphs).strip()
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return ""
 
 
 def _entity(expr: dict, aliases: dict[str, str] | None = None) -> str:
@@ -377,7 +408,9 @@ def parse_visual_json(visual_id: str, raw: dict) -> VisualDef:
         title = title_value.strip("'")
     except (KeyError, IndexError, TypeError):
         title = visual.get("title", {}).get("text", visual_id) if isinstance(visual.get("title"), dict) else visual_id
-    definition = VisualDef(id=visual_id, title=title, visual_type=visual.get("visualType", "unknown"))
+    definition = VisualDef(
+        id=visual_id, title=title, visual_type=visual.get("visualType", "unknown"), text=text_of(visual)
+    )
     for _role, bucket in visual.get("query", {}).get("queryState", {}).items():
         for projection in bucket.get("projections", []):
             ref = _field_ref(projection.get("field", {}))
@@ -391,6 +424,20 @@ def parse_visual_json(visual_id: str, raw: dict) -> VisualDef:
     definition.filters = filter_fields(raw_filters)
     definition.also_uses = other_fields([visual, raw_filters], definition)
     return definition
+
+
+def parse_visuals(raws: dict[str, dict]) -> list[VisualDef]:
+    """Everything on a page, back to front. Groups only move what is in them."""
+    names = {raw.get("name", key): key for key, raw in raws.items()}
+    boxes = page_boxes({n: (raws[k].get("position", {}), raws[k].get("parentGroupName")) for n, k in names.items()})
+    out = []
+    for name, box in boxes.items():
+        raw = raws[names[name]]
+        if "visualGroup" not in raw:
+            visual = parse_visual_json(names[name], raw)
+            visual.box = box
+            out.append(visual)
+    return out
 
 
 class PbipProject:
@@ -455,14 +502,14 @@ class PbipProject:
         if not pages_dir.exists() or page_id not in {p.name for p in pages_dir.iterdir()}:
             raise ValueError(f"page {page_id} not found")
         visuals_dir = pages_dir / page_id / "visuals"
-        out = []
         if not visuals_dir.exists():
-            return out
+            return []
+        raws = {}
         for vdir in sorted(p for p in visuals_dir.iterdir() if p.is_dir()):
             vjson = vdir / "visual.json"
             if vjson.exists():
-                out.append(parse_visual_json(vdir.name, json.loads(vjson.read_text(encoding="utf-8"))))
-        return out
+                raws[vdir.name] = json.loads(vjson.read_text(encoding="utf-8"))
+        return parse_visuals(raws)
 
     def model(self, model_dir: Path) -> tuple[list[TmdlTable], list[TmdlRelationship]]:
         key = str(model_dir)

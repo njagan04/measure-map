@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import threading
+from http.client import HTTPConnection
 from pathlib import Path
 
 import pytest
@@ -12,6 +14,7 @@ from openpyxl import load_workbook
 
 from app import main
 from app.main import UI, Api
+from app.web import METHODS, make_server
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -136,7 +139,32 @@ def test_closing_a_dialog_does_nothing(tmp_path, monkeypatch):
 
 def test_the_page_never_builds_html_from_names():
     """Names in a Power BI file aren't trusted, and the page can call Python."""
-    script = (UI.parent / "app.js").read_text(encoding="utf-8")
+    script = "".join(p.read_text(encoding="utf-8") for p in UI.parent.glob("*.js"))
     assert not [w for w in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(") if w in script]
     assert "http" not in UI.read_text(encoding="utf-8")  # nothing is loaded from the internet
     assert main.data_folder().name
+
+
+def test_the_browser_version_only_answers_its_own_page(tmp_path, bim):
+    server = make_server(Api(tmp_path / "data", bim), port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+
+    def ask(verb, path, body=None, **headers):
+        connection = HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+        connection.request(verb, path, body, headers)
+        reply = connection.getresponse()
+        return reply.status, reply.read().decode()
+
+    ours = {"X-Measure-Map": "1"}
+    try:
+        assert "bridge.js" in ask("GET", "/")[1]
+        assert json.loads(ask("POST", "/api/start", "[]", **ours)[1])["counts"]["measures"] == 1
+        assert ask("POST", "/api/trace", '["[Nothing]"]', **ours)[0] == 400
+        assert ask("POST", "/api/recent", "[]")[0] == 403  # another website cannot add the header
+        assert ask("GET", "/", Host="evil.example")[0] == 403
+        assert ask("POST", "/api/_load", '["C:/x.pbix"]', **ours)[0] == 403
+        assert ask("GET", "/../main.py")[0] == 404
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert all(hasattr(Api, m) for m in METHODS)

@@ -174,18 +174,19 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
             }
         )
     loaded_pages = loaded.pages
-    order = [p.id for p in loaded_pages]
-    extra = {p.id: p for p in loaded_pages}
-    page_list = sorted(page_rows.values(), key=lambda p: order.index(p["id"]) if p["id"] in order else len(order))
-    for p in page_list:
-        lp = extra.get(p["id"])
-        p["hidden"] = bool(lp and lp.hidden)
-        p["other_visuals"] = lp.other_visuals if lp else 0
-    for lp in loaded_pages:
-        if lp.id not in page_rows:
-            page_list.append(
-                {"id": lp.id, "name": lp.name, "visuals": [], "hidden": lp.hidden, "other_visuals": lp.other_visuals}
-            )
+    page_list = []
+    for lp in loaded_pages:  # every page as it is laid out, also those without data
+        page = page_rows.get(lp.id) or {"id": lp.id, "name": lp.name, "visuals": []}
+        spots = {v.id: i for i, v in enumerate(lp.visuals)}
+        page["visuals"].sort(key=lambda v: spots.get(v["id"], 0))
+        for v in page["visuals"]:
+            shown = lp.visuals[spots[v["id"]]]
+            v["box"] = shown.box
+            v["shows"] = list(dict.fromkeys(f.label() for f in shown.group_by + shown.measures))
+        page["hidden"] = lp.hidden
+        page["size"] = lp.size
+        page["decorations"] = [{"type": d.visual_type, "box": d.box, "text": d.text} for d in lp.decorations if d.box]
+        page_list.append(page)
 
     # ------------------------------------------------------ relationships
     column_types = {c.id: c.data_type for cols in columns.values() for c in cols}
