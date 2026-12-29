@@ -241,9 +241,9 @@ function cardsOf(nodes, laneOf) {
 function laneEl(title, cards, tag, below) {
   return h("div", { class: `lane ${below ? "wide" : ""}` }, h("h3", {}, title), cards.map((c) =>
     h("div", { class: `card ${c.id === "?" ? "gone" : ""}` },
-      h("button", { class: "head", "data-node": c.id, disabled: c.id === "?" || c.plain, title: c.name, onclick: () => go(c.id) }, icon("TABLE"), h("span", {}, c.name)),
+      h("button", { class: "head", "data-node": c.id, "data-alone": c.id, disabled: c.id === "?" || c.plain, title: c.name }, icon("TABLE"), h("span", {}, c.name)),
       c.source && h("div", { class: "source", title: info.get(c.id)?.source }, c.source),
-      c.rows.map((n) => [h("button", { class: "field", "data-node": n.id, title: n.opens || info.has(n.id) ? n.name : `${n.name}\nThe report uses this field, but the model doesn't have it`, onclick: () => (n.opens || info.has(n.id)) && go(n.opens || n.id) }, icon(n.type), h("span", {}, n.name), tag?.(n) && h("small", {}, tag(n))), below && below(n)]))));
+      c.rows.map((n) => [h("button", { class: "field", "data-node": n.id, title: n.opens || info.has(n.id) ? n.name : `${n.name}\nThe report uses this field, but the model doesn't have it`, "data-alone": n.opens || n.id }, icon(n.type), h("span", {}, n.name), tag?.(n) && h("small", {}, tag(n))), below && below(n)]))));
 }
 /** What a link says, read from left to right. */
 function meaning(edge, to) {
@@ -264,13 +264,23 @@ function wires(board, edges) {
   board.querySelectorAll("[data-node]").forEach((el) => { if (!spot.has(el.dataset.node) || el.classList.contains("field")) spot.set(el.dataset.node, el); });
   edges = edges.filter((e) => spot.has(e.from) && spot.has(e.to) && e.from !== e.to);
   const before = Map.groupBy(edges, (e) => e.to), after = Map.groupBy(edges, (e) => e.from);
-  let near = null;
+  let near = null, path = null, kept = null; // what is lit, the path that is lit, and the only path that is shown
+  /** Everything the ids are built from and everything built from them. */
+  function walk(ids) {
+    const [up, down] = [[before, "from"], [after, "to"]].map(([side, end]) => {
+      const todo = [...ids], seen = new Set(todo);
+      while (todo.length) for (const e of side.get(todo.pop()) || []) if (!seen.has(e[end])) { seen.add(e[end]); todo.push(e[end]); }
+      return seen;
+    });
+    return { ids: up.union(down), has: (e) => (up.has(e.from) && up.has(e.to)) || (down.has(e.from) && down.has(e.to)) };
+  }
   function paint() {
     const base = board.getBoundingClientRect();
     const box = (el) => { const r = el.getBoundingClientRect(); return { l: r.left - base.left + board.scrollLeft, r: r.right - base.left + board.scrollLeft, y: r.top + Math.min(r.height / 2, 90) - base.top + board.scrollTop }; };
     const out = new Map();
     for (const e of edges) {
-      const hot = line ? line.includes(e) : near?.has(e.from) && near.has(e.to);
+      if (kept && !kept.has(e)) continue;
+      const hot = line ? line.includes(e) : path?.has(e);
       const [a, b] = [e.from, e.to].map((id) => (hot || spot.get(id).matches(".result") ? spot.get(id) : spot.get(id).closest(".card") || spot.get(id)));
       if (!a.getClientRects().length || !b.getClientRects().length) continue; // hidden
       if (a === b || a.closest(".card") === b || b.closest(".card") === a || (a.classList.contains("head") && a.closest(".card") === b.closest(".card"))) continue;
@@ -297,7 +307,7 @@ function wires(board, edges) {
       h("b", {}, plural(joined.length, "link")),
       joined.map((x) => {
         const { from, to } = x.real || x;
-        const field = (id) => (info.has(id) ? h("button", { onclick: () => go(id) }, info.get(id).name) : h("span", {}, id));
+        const field = (id) => (info.has(id) ? h("button", { onclick: () => { const el = spot.get(id); el?.dataset.alone ? only(el) : go(id); } }, info.get(id).name) : h("span", {}, id));
         return h("div", {}, field(from), h("span", { class: "soft" }, ` ${meaning(x, to)} `), field(to));
       }));
     board.append(pop);
@@ -311,21 +321,44 @@ function wires(board, edges) {
   }
   board.addEventListener("toggle", paint, true); // a formula was opened or closed
   board.addEventListener("scroll", () => requestAnimationFrame(paint)); // the visual stays put while the cards scroll
-  board.querySelectorAll("button[data-node]").forEach((el) => { // pointing at a field shows its path, clicking opens it
-    el.addEventListener("mouseenter", () => line || mark(el.dataset.node));
-    el.addEventListener("mouseleave", () => line || mark(null));
+  board.querySelectorAll("button[data-node]").forEach((el) => { // pointing at a field shows its path
+    el.addEventListener("mouseenter", () => line || kept || mark(el.dataset.node));
+    el.addEventListener("mouseleave", () => line || kept || mark(null));
   });
-  board.addEventListener("click", (e) => { if (!e.target.closest("button, .pop")) mark(null); });
+  board.addEventListener("click", (e) => {
+    const el = e.target.closest("[data-alone]");
+    if (el) only(el.classList.contains("alone") ? null : el);
+    else if (!e.target.closest("button, .pop")) mark(null);
+  });
   paint();
-  return mark;
+  /** Leaves only one field on the board: what it is built from, what is built from it here, and its formula. */
+  function only(el) {
+    mark(null);
+    board.querySelectorAll(".away, .alone").forEach((x) => x.classList.remove("away", "alone"));
+    board.querySelectorAll(".dax.extra").forEach((x) => x.remove());
+    board.parentElement.querySelector(".only-bar")?.remove();
+    kept = null;
+    board.classList.toggle("only", !!el);
+    if (!el) return paint();
+    const head = el.classList.contains("head"), x = info.get(el.dataset.alone);
+    kept = walk(head ? [...el.closest(".card").querySelectorAll("[data-node]")].map((n) => n.dataset.node) : [el.dataset.node]); // a table stands for its fields here
+    const gone = (n) => !kept.ids.has(n.dataset.node);
+    board.querySelectorAll(".field").forEach((n) => { if (gone(n)) { n.classList.add("away"); if (n.nextElementSibling?.matches(".dax")) n.nextElementSibling.classList.add("away"); } });
+    for (const box of [".card:not(.me)", ".thumb", ".lane:not(.self)"]) board.querySelectorAll(box).forEach((b) => b.classList.toggle("away", ![...b.querySelectorAll("[data-node]")].some((n) => !gone(n))));
+    el.classList.add("alone");
+    if (el.nextElementSibling?.matches(".dax")) el.nextElementSibling.open = true;
+    else if (x?.expression) el.after(h("details", { class: "dax extra", open: true }, h("summary", {}, language(x)), code(x.expression.trim())));
+    board.before(h("div", { class: "only-bar", role: "status" }, h("span", {}, "Showing only ", h("b", {}, el.querySelector("span:not(.icon)").textContent)),
+      h("button", { class: "tool", onclick: () => only(null) }, "Show everything"),
+      x && h("button", { class: "tool", onclick: () => go(x.id) }, "Everywhere it is used →")));
+    board.scrollTop = board.scrollLeft = 0;
+    paint();
+  }
   function mark(id) {
     line = null;
     board.querySelector(".pop")?.remove();
-    near = id ? new Set([id]) : null;
-    if (id) for (const [side, end] of [[before, "from"], [after, "to"]]) {
-      const todo = [id], seen = new Set(todo);
-      while (todo.length) for (const e of side.get(todo.pop()) || []) if (!seen.has(e[end])) { seen.add(e[end]); near.add(e[end]); todo.push(e[end]); }
-    }
+    path = id ? walk([id]) : null;
+    near = path?.ids;
     board.querySelectorAll("[data-node]").forEach((el) => el.classList.toggle("chosen", el.dataset.node === id));
     light();
   }
@@ -366,7 +399,7 @@ function renderVisual() {
       h("p", {}, `Uses ${plural(count("MEASURE"), "measure")} and ${plural(count("COLUMN"), "column")}.`),
       own.size > 0 && h("p", {}, "It adds up a column itself, without a written measure. The left side shows the DAX that does the same."),
       gone > 0 && h("p", { class: "bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`),
-      h("p", { class: "soft" }, "Point at a field to see its path. Click it for every visual that uses it."))));
+      h("p", { class: "soft" }, "Click a field to see only that one here. The Data list on the right shows everywhere it is used."))));
   $("view").replaceChildren(h("div", { class: "sheet" }, header(v.title, `Visual on ${v.page.name}`, "Built from  →"), board));
   wires(board, edges);
 }
@@ -382,6 +415,7 @@ function code(text) {
   }
   return h("pre", {}, out, text.slice(from));
 }
+const language = (x) => (x.type === "TABLE" && x.kind !== "calculated" && x.kind !== "parameter" ? "Power Query" : "DAX");
 function renderField() {
   const x = info.get(focus.id);
   const direct = new Set(focus.edges.filter((e) => e.from === x.id).map((e) => e.to));
@@ -401,7 +435,6 @@ function renderField() {
       visuals.map((v) => h("button", { class: "field result", "data-node": sure ? v.id : null, title: v.title, onclick: (e) => go(v.id, e.currentTarget) }, icon("VISUAL"), h("span", {}, v.title), sure && !direct.has(v.id) && x.type !== "TABLE" ? h("small", {}, "indirect") : v.hidden && h("small", {}, "hidden"))));
   };
   const risk = focus.impact.risk;
-  const language = x.type === "TABLE" ? (x.kind === "calculated" || x.kind === "parameter" ? "DAX" : "Power Query") : "DAX";
   const board = h("div", { class: "board" },
     up.has("Built from") && laneEl("Built from", up.get("Built from")),
     h("div", { class: "lane self" }, h("h3", {}, x.type === "MEASURE" ? "This measure" : x.type === "TABLE" ? "This table" : "This column"),
@@ -409,7 +442,7 @@ function renderField() {
         h("div", { class: "fact-head" }, icon(x.type), h("b", {}, x.name)),
         x.description && h("p", {}, x.description),
         x.unresolved?.length > 0 && h("p", { class: "bad" }, `Not found in the model: ${x.unresolved.join(", ")}`),
-        x.expression && [h("h3", {}, language), code(x.expression.trim())],
+        x.expression && [h("h3", {}, language(x)), code(x.expression.trim())],
         x.explanation && h("p", {}, x.explanation),
         x.source && h("p", { class: "soft" }, `Loaded from ${x.source}`),
         h("p", {}, h("span", { class: `risk ${risk}` }, `${risk.toLowerCase()} risk to change`)),
