@@ -238,12 +238,12 @@ function cardsOf(nodes, laneOf) {
   return lanes;
 }
 
-function laneEl(title, cards, tag) {
-  return h("div", { class: "lane" }, h("h3", {}, title), cards.map((c) =>
+function laneEl(title, cards, tag, below) {
+  return h("div", { class: `lane ${below ? "wide" : ""}` }, h("h3", {}, title), cards.map((c) =>
     h("div", { class: `card ${c.id === "?" ? "gone" : ""}` },
-      h("button", { class: "head", "data-node": c.id, disabled: c.id === "?", title: c.name, onclick: () => go(c.id) }, icon("TABLE"), h("span", {}, c.name)),
+      h("button", { class: "head", "data-node": c.id, disabled: c.id === "?" || c.plain, title: c.name, onclick: () => go(c.id) }, icon("TABLE"), h("span", {}, c.name)),
       c.source && h("div", { class: "source", title: info.get(c.id)?.source }, c.source),
-      c.rows.map((n) => h("button", { class: "field", "data-node": n.id, title: info.has(n.id) ? n.name : `${n.name}\nThe report uses this field, but the model doesn't have it`, onclick: () => info.has(n.id) && go(n.id) }, icon(n.type), h("span", {}, n.name), tag?.(n) && h("small", {}, tag(n)))))));
+      c.rows.map((n) => [h("button", { class: "field", "data-node": n.id, title: n.opens || info.has(n.id) ? n.name : `${n.name}\nThe report uses this field, but the model doesn't have it`, onclick: () => (n.opens || info.has(n.id)) && go(n.opens || n.id) }, icon(n.type), h("span", {}, n.name), tag?.(n) && h("small", {}, tag(n))), below && below(n)]))));
 }
 /** What a link says, read from left to right. */
 function meaning(edge, to) {
@@ -309,6 +309,7 @@ function wires(board, edges) {
     board.querySelectorAll("[data-node]").forEach((el) => el.classList.toggle("near", !!near?.has(el.dataset.node)));
     paint();
   }
+  board.addEventListener("toggle", paint, true); // a formula was opened or closed
   board.addEventListener("scroll", () => requestAnimationFrame(paint)); // the visual stays put while the cards scroll
   board.querySelectorAll("button[data-node]").forEach((el) => { // pointing at a field shows its path, clicking opens it
     el.addEventListener("mouseenter", () => line || mark(el.dataset.node));
@@ -336,19 +337,38 @@ function renderVisual() {
   const direct = new Map(focus.edges.filter((e) => e.to === v.id).map((e) => [e.from, e]));
   const shown = new Set(v.shows);
   const lanes = cardsOf(focus.nodes, (n) => (n.type === "MEASURE" ? "Measures" : "Tables and columns"));
-  const tag = (n) => (!direct.has(n.id) ? (n.type === "MEASURE" ? "indirect" : null) : shown.has(n.id) ? null : direct.get(n.id).filter ? "filter" : "title or format");
+  // a column that the visual adds up itself has no measure: show the sum it makes, between the column and the visual
+  const own = new Map();
+  for (const p of v.parts) {
+    const c = p.function && info.get(p.id);
+    if (c) own.set(`${p.function}('${info.get(c.table).name}'[${c.name}])`, { id: `${p.function}('${info.get(c.table).name}'[${c.name}])`, name: p.name, type: "MEASURE", opens: p.id });
+  }
+  if (own.size) lanes.set("Measures", [{ id: "?own", name: "Worked out in this visual", plain: true, rows: [...own.values()] }, ...(lanes.get("Measures") || [])]);
+  const summed = new Map([...own.values()].map((o) => [o.opens, o.id]));
+  const edges = focus.edges.flatMap((e) => (e.to === v.id && !e.filter && summed.has(e.from) ? [{ ...e, to: summed.get(e.from) }, { ...e, from: summed.get(e.from) }] : [e]));
+  const tag = (n) => (n.opens ? null : !direct.has(n.id) ? (n.type === "MEASURE" ? "indirect" : null) : shown.has(n.id) ? null : direct.get(n.id).filter ? "filter" : "title or format");
+  /** The formula under a measure: open for what the visual shows, unless that is a long list. */
+  const formula = (n) => {
+    const text = n.opens ? n.id : info.get(n.id)?.expression;
+    if (!text) return null;
+    const from = n.opens && info.get(n.opens), table = from && info.get(from.table);
+    const made = from?.expression ? ["The column is calculated:", from.expression] : table?.kind === "calculated" && table.expression ? [`${table.name} is made with this DAX:`, table.expression] : null;
+    const few = own.size + v.parts.filter((p) => p.measure && !p.function).length <= 4;
+    return h("details", { class: "dax", open: few && (n.opens || shown.has(n.id)) }, h("summary", {}, "DAX"), code(text.trim()), made && [h("p", { class: "soft" }, made[0]), code(made[1].trim())]);
+  };
   const count = (type) => [...direct.keys()].filter((id) => (info.get(id)?.type ?? "MISSING") === type).length;
   const gone = count("MISSING"), [, , w, height] = v.box.length ? v.box : [0, 0, 400, 300], scale = Math.min(540 / w, 420 / height, 1.7);
   const stage = h("div", { class: "stage", "data-node": v.id, css: { width: `${w * scale}px`, height: `${height * scale}px` } }, visualBox({ ...v, box: [0, 0, w, height] }, { css: null }));
   stage.firstChild.style.transform = `scale(${scale})`;
   const board = h("div", { class: "board" },
-    ["Tables and columns", "Measures"].filter((l) => lanes.has(l)).map((l) => laneEl(l, lanes.get(l), tag)),
+    ["Tables and columns", "Measures"].filter((l) => lanes.has(l)).map((l) => laneEl(l, lanes.get(l), tag, l === "Measures" && formula)),
     h("div", { class: "right" }, stage, h("div", { class: "facts" },
       h("p", {}, `Uses ${plural(count("MEASURE"), "measure")} and ${plural(count("COLUMN"), "column")}.`),
+      own.size > 0 && h("p", {}, "It adds up a column itself, without a written measure. The left side shows the DAX that does the same."),
       gone > 0 && h("p", { class: "bad" }, `${plural(gone, "field")} it uses ${gone === 1 ? "is" : "are"} no longer in the model.`),
-      h("p", { class: "soft" }, "Point at a field to see its path. Click it for its formula and every visual that uses it."))));
+      h("p", { class: "soft" }, "Point at a field to see its path. Click it for every visual that uses it."))));
   $("view").replaceChildren(h("div", { class: "sheet" }, header(v.title, `Visual on ${v.page.name}`, "Built from  →"), board));
-  wires(board, focus.edges);
+  wires(board, edges);
 }
 
 // ------------------------------------------------- one measure, column or table
