@@ -62,12 +62,7 @@ freed afterwards. Files over 1 GB have not been tested yet.
 
 ## Development
 
-```powershell
-pip install -r requirements-dev.txt
-python -m pytest
-```
-
-For the web app, run `npm run lint`, `npm run build` and `npm run typecheck` in `web`.
+Changes go to the `dev` branch; `main` holds releases. How to run the checks: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 | Folder | What is in it |
 | --- | --- |

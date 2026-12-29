@@ -1,0 +1,24 @@
+# Changelog
+
+Notable changes to Measure Map, newest first. Versions follow [semantic versioning](https://semver.org/); the format follows [Keep a Changelog](https://keepachangelog.com/).
+
+## [Unreleased]
+
+The first version as a local app, built on [bi-investigation-platform](https://github.com/KeerthanMuniRaja/bi-investigation-platform).
+
+### Added
+- Power BI files are opened where they are, without a copy or a size limit. The original is never changed or deleted.
+- Impact lists the visuals and measures that rely on a relationship, under "May be affected".
+
+### Changed
+- The app answers only its own page on the same computer.
+- Removing a dashboard also removes the results, templates and investigations made from it.
+
+### Fixed
+- **Security:** a project zip, a report or a website can no longer make the app look at a network path, which would send the Windows sign-in to that server.
+- A column used in a relationship is no longer called safe to delete.
+- Row counts are shown for `.pbix` tables.
+- A cell holding only a currency, such as `GBP`, no longer crashes the Excel reader.
+
+### Removed
+- Hosting, sign-in, cloud storage, and the live Power BI and Tableau connections.

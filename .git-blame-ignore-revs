@@ -1,0 +1,2 @@
+# Formatting only: git blame skips it (GitHub does this by itself; locally: git config blame.ignoreRevsFile .git-blame-ignore-revs)
+0786143a81dcbb39b142e23d4e5c2511ca505138
