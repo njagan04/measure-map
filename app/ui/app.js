@@ -680,25 +680,38 @@ $("files").addEventListener("beforetoggle", (e) => {
   $("files").style.left = `${$("open").offsetLeft}px`;
   fillFiles();
 });
-// The sidebar opens when the mouse rests on its button, or with a click or Enter; it closes when the mouse leaves.
+// The sidebar: a click on its button docks it or closes it; resting the mouse there only shows it for a moment, over the panes.
 let slide;
-const showViews = (wait) => { clearTimeout(slide); slide = setTimeout(() => $("views").showPopover(), wait); };
-const hideViews = () => { clearTimeout(slide); slide = setTimeout(() => $("views").hidePopover(), 250); };
-for (const el of [$("menu"), $("views")]) { el.addEventListener("mouseenter", () => showViews(120)); el.addEventListener("mouseleave", hideViews); }
-$("menu").onclick = (e) => { showViews(0); if (!e.detail) setTimeout(() => $("views").querySelector(".on").focus(), 20); };
-for (const [button, box] of [["menu", "views"], ["open", "files"]]) $(box).addEventListener("toggle", (e) => $(button).setAttribute("aria-expanded", e.newState === "open"));
+const views = $("views"), docked = () => !views.hidden && !views.classList.contains("peek");
+/** `how`: "dock", "peek" or "" (closed). */
+function sidebar(how) {
+  clearTimeout(slide);
+  views.hidden = !how;
+  views.classList.toggle("peek", how === "peek");
+  $("menu").setAttribute("aria-expanded", !!how);
+}
+for (const el of [$("menu"), views]) {
+  el.addEventListener("mouseenter", () => { clearTimeout(slide); if (views.hidden) slide = setTimeout(() => sidebar("peek"), 200); });
+  el.addEventListener("mouseleave", () => { clearTimeout(slide); if (!docked()) slide = setTimeout(() => sidebar(""), 250); });
+}
+$("menu").onclick = () => {
+  sidebar(docked() ? "" : "dock");
+  localStorage.setItem("sidebar", docked() ? "dock" : "");
+};
+sidebar(localStorage.getItem("sidebar"));
+$("files").addEventListener("toggle", (e) => $("open").setAttribute("aria-expanded", e.newState === "open"));
 $("refresh").onclick = () => openWith("refresh");
 document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => {
   turn++;
   if (b.dataset.view === "report" && view === "report") focus = null; // a second click goes back to the page
   view = b.dataset.view;
-  clearTimeout(slide);
-  $("views").hidePopover();
+  if (!docked()) sidebar("");
   render();
 }));
 addEventListener("keydown", (e) => {
   if (e.ctrlKey && e.key === "o") { e.preventDefault(); openWith("open"); }
   if (document.querySelector(":popover-open")) return; // Esc closes an open menu first
+  if (e.key === "Escape" && views.classList.contains("peek")) return sidebar("");
   if (e.key === "Escape" && view === "report" && focus) { // one step at a time: the note on a line, the clicked field, then the page before
     const opened = document.querySelector(".pop") ? document.querySelector(".board") : document.querySelector(".alone");
     if (opened) opened.click();

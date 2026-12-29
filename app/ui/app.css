@@ -20,14 +20,15 @@ p { margin: 4px 0; }
 /* the bar on top: where you are, the file, and what you can do with it */
 .top { background: #fff; display: flex; align-items: center; gap: 4px; padding: 0 10px 0 6px; border-bottom: 1px solid #d2d0ce; box-shadow: 0 1px 3px #0001; z-index: 1; }
 .top > button { display: flex; align-items: center; gap: 7px; flex: none; height: 32px; padding: 0 10px; border-radius: 4px; }
-.top > button:hover, .top > button[aria-expanded="true"], [popover] button:hover { background: var(--back); }
-.top svg { width: 18px; flex: none; }
+.top > button:hover, .top > button[aria-expanded="true"], [popover] button:hover, #views button:hover { background: var(--back); }
+.top svg, #views svg { width: 18px; flex: none; }
 .top small { margin-top: -5px; }
 #menu { min-width: 112px; }
 #open { border-left: 1px solid var(--line); border-radius: 0 4px 4px 0; padding-left: 14px; }
 #file { margin-left: 10px; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [popover] { margin: 0; border: 0; padding: 6px 0; background: #fff; color: inherit; box-shadow: 0 8px 24px #0003; }
-#views { inset: 44px auto 0 0; width: 200px; height: auto; }
+#views { flex: none; width: 170px; padding: 6px 0; background: #fff; border-right: 1px solid var(--line); } /* docked: the panes make room */
+#views.peek { position: absolute; inset: 0 auto 0 0; z-index: 4; box-shadow: 0 8px 24px #0003; } /* the mouse rests on its button: over the panes */
 #views button { display: flex; align-items: center; gap: 12px; width: 100%; height: 42px; padding: 0 16px; border-left: 3px solid transparent; }
 #views .on { border-color: var(--accent); background: #faf9f8; font-weight: 600; }
 #files { inset: 44px auto auto 0; width: 420px; max-height: 70vh; overflow: auto; border-radius: 0 0 6px 6px; }
@@ -35,7 +36,7 @@ p { margin: 4px 0; }
 #files .file button:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #files > button { width: 100%; padding: 10px 16px; font-weight: 600; }
 
-main { display: flex; min-height: 0; }
+main { position: relative; display: flex; min-height: 0; }
 #center { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 #view { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); }
 #query, #data { flex: none; min-width: 180px; max-width: 40vw; background: #fff; }
