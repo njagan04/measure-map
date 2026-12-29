@@ -15,6 +15,7 @@ from app.connectors.base import Page, Report, Visual, Workspace
 from app.connectors.registry import PLATFORMS, ConnectionRecord
 from app.engine.datasets import rows_from_query_result
 from app.models.snapshot import FilterContext
+from app.local import is_network_path
 from app.store.database import Store, get_store
 
 router = APIRouter(tags=["connections"])
@@ -76,7 +77,9 @@ def create_connection(req: CreateConnectionRequest, store: Store = Depends(get_s
         raise HTTPException(400, "An exported-files connection needs at least one uploaded file (file_ids).")
     if platform == "pbix":
         raise HTTPException(400, "Power BI files are opened by uploading them: POST /model-files (Power BI models page).")
-    if platform == "pbip" and not (req.pbip_dir and Path(req.pbip_dir).is_dir()):
+    if req.pbip_dir and is_network_path(req.pbip_dir):
+        raise HTTPException(400, "Network folders can't be opened by path. Copy the project to this computer first.")
+    if platform == "pbip" and not (req.pbip_dir and Path(req.pbip_dir).is_absolute() and Path(req.pbip_dir).is_dir()):
         raise HTTPException(400, f"PBIP folder not found: {req.pbip_dir or '(none given)'}")
 
     conn_id = store.next_id("CONN")

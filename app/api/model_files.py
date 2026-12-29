@@ -35,8 +35,7 @@ class OpenLocalModel(BaseModel):
 def open_local_model(req: OpenLocalModel, store: Store = Depends(get_store)) -> Optional[dict[str, Any]]:
     """Open a Power BI file where it is, without copying it.
     Returns null when the person closes the file dialog."""
-    if req.path and req.path.strip().strip('"').replace("/", "\\").startswith("\\\\"):
-        # just looking at \\server\share sends that server this person's Windows sign-in
+    if req.path and local.is_network_path(req.path):
         raise HTTPException(400, "Network paths can only be opened with the file dialog.")
     path = req.path or local.pick_model_file()
     return _open(store, recon_service.link_model_file(store, path)) if path else None

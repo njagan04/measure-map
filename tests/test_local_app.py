@@ -3,23 +3,29 @@ and what a relationship key really affects."""
 from __future__ import annotations
 
 import json
+import shutil
+import zipfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.connectors.base import CapabilityError
-from app.connectors.model_file import _pbix_row_counts
+from app.connectors.model_file import _pbix_row_counts, load_model_file
+from app.connectors.pbip import PbipProject
 from app.connectors.registry import ConnectionRecord
 from app.engine.graph_store import GraphStore
 from app.engine.impact import analyze_impact
 from app.engine.values import parse_number
+from app.errors import NotFoundError
 from app.main import app
 from app.models.dataset import Dataset, DatasetSpec
 from app.models.graph import Edge, EdgeType, Node, NodeType
 from app.models.reconciliation import RiskLevel
 from app.services import recon_service
 
+PBIP = Path(__file__).resolve().parent.parent / "fixtures" / "sample_pbip"
 BIM = {"model": {"tables": [{"name": "Sales", "columns": [{"name": "Amount", "dataType": "double"}],
                              "measures": [{"name": "Total", "expression": "SUM(Sales[Amount])"}]}]}}
 
@@ -185,3 +191,55 @@ def test_a_measure_reading_both_tables_and_an_unused_or_inactive_join():
     off = _model(("Sales[Ship]", "Calendar[Date]", {"is_active": False}), visuals={"v": ["Calendar[Year]", "Sales[Amount]"]})
     impact = analyze_impact(off, "Sales[Ship]")
     assert impact.maybe_affected == [] and impact.risk == RiskLevel.MEDIUM and impact.joins[0].endswith("(inactive)")
+
+
+# ------------------------------------------------ paths nobody should follow
+NETWORK = [r"\\server\share\p", "//server/share/p", r"\\?\UNC\server\share"]
+
+
+@pytest.fixture()
+def looked_at(monkeypatch):
+    """Every path the file system is asked about."""
+    seen: list[str] = []
+    for name in ("exists", "is_dir", "is_file", "iterdir", "resolve", "stat"):
+        def spy(self, *args, _real=getattr(Path, name), **kwargs):
+            seen.append(str(self))
+            return _real(self, *args, **kwargs)
+        monkeypatch.setattr(Path, name, spy)
+    return seen
+
+
+def test_a_website_that_sends_no_origin_is_refused(client):
+    assert client.get("/connections", headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    page = {"Origin": "http://localhost:3000", "Sec-Fetch-Site": "cross-site"}   # localhost -> 127.0.0.1
+    assert client.get("/connections", headers=page).status_code == 200
+
+
+@pytest.mark.parametrize("path", NETWORK)
+def test_network_paths_are_never_looked_at(client, tmp_path, looked_at, path):
+    assert client.post("/connections", json={"platform": "pbip", "pbip_dir": path}).status_code == 400
+
+    project = tmp_path / "project"
+    shutil.copytree(PBIP, project)
+    (project / "Stock.Report" / "definition.pbir").write_text(json.dumps({"datasetReference": {"byPath": {"path": path}}}), encoding="utf-8")
+    reader = PbipProject(project)
+    report = reader.report_dirs[0]
+    assert reader.model_for_report(report) == reader.model_dirs[0]       # falls back to the model next to it
+    with pytest.raises(NotFoundError):
+        reader.visuals(report, path)
+    with pytest.raises(NotFoundError):
+        reader.visuals(report, "../pages/overview")
+    assert not [p for p in looked_at if "server" in p]
+
+
+@pytest.mark.parametrize("member", [*NETWORK, "../out.txt", "..\\out.txt", "C:/out.txt", "C:out.txt", "/out.txt"])
+def test_a_zip_that_points_elsewhere_is_refused_by_name(tmp_path, looked_at, member):
+    path = tmp_path / "p.zip"
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("a.SemanticModel/x.tmdl", "")
+        info = zipfile.ZipInfo("x")
+        info.filename = member
+        z.writestr(info, "x")
+    with pytest.raises(ValueError, match="Unsafe path"):
+        load_model_file(path)
+    assert not [p for p in looked_at if "server" in p]

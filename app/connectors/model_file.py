@@ -24,7 +24,7 @@ import re
 import threading
 import zipfile
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Callable, Optional
 
 from app.connectors.base import (
@@ -654,9 +654,9 @@ def load_model_file(path: Path, extract_dir: Optional[Path] = None) -> tuple[Loa
                 raise ValueError("This zip expands to more than 2 GB — that isn't a PBIP project.")
             target = extract_dir or path.with_suffix("")
             target.mkdir(parents=True, exist_ok=True)
-            root = target.resolve()
-            for member in names:
-                if not (target / member).resolve().is_relative_to(root):
+            for member in map(PureWindowsPath, names):
+                # by name only: looking at \\server\share would send that server the person's Windows sign-in
+                if member.anchor or ".." in member.parts or ":" in str(member):
                     raise ValueError("Unsafe path in zip file.")
             z.extractall(target)
         roots = {p.parent for p in target.rglob("*.SemanticModel")}
