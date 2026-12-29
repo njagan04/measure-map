@@ -680,7 +680,11 @@ document.querySelectorAll("[data-view]").forEach((b) => (b.onclick = () => {
 }));
 addEventListener("keydown", (e) => {
   if (e.ctrlKey && e.key === "o") { e.preventDefault(); openWith("open"); }
-  if (e.key === "Escape" && view === "report" && focus) goBack();
+  if (e.key === "Escape" && view === "report" && focus) { // one step at a time: the note on a line, the clicked field, then the page before
+    const opened = document.querySelector(".pop") ? document.querySelector(".board") : document.querySelector(".only-bar button");
+    if (opened) opened.click();
+    else goBack();
+  }
 });
 let resizing;
 addEventListener("resize", () => { clearTimeout(resizing); resizing = setTimeout(() => model && view !== "compare" && render(), 150); });
