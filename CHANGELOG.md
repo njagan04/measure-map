@@ -4,7 +4,7 @@ Notable changes to Measure Map, newest first. Versions follow [semantic versioni
 
 ## [Unreleased]
 
-The first version as a local app, built on [bi-investigation-platform](https://github.com/KeerthanMuniRaja/bi-investigation-platform).
+The first version as a local app.
 
 ### Added
 - Power BI files are opened where they are, without a copy or a size limit. The original is never changed or deleted.
@@ -18,7 +18,7 @@ The first version as a local app, built on [bi-investigation-platform](https://g
 - Impact lists the visuals and measures that rely on a relationship, under "May be affected".
 
 ### Changed
-- Three views, Report, Model and Compare, replace the website. The app starts with a double-click on `Measure Map.cmd` and no longer needs Node.js.
+- Three views, Report, Model and Reconcile, replace the website. The app starts with a double-click on `Measure Map.cmd` and no longer needs Node.js.
 - The app answers only its own page on the same computer, with a key that is new on every start.
 - Removing a file from the list also removes what was saved about it.
 
