@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -38,6 +39,13 @@ _TOTAL_ROW = re.compile(
 )
 _YEARLIKE = re.compile(r"^(19|20)\d{2}$")
 _MAX_SCAN_ROWS = 30
+_QUICK_LOOK = 100 * 1024 * 1024  # unpacked; a larger part is only read piece by piece
+# A cell that ends after its formula, without a saved value: <c><f>A1*2</f></c>, or with an empty <v/>
+# [^<>] keeps it to one tag: a file made to be slow would otherwise be searched to its end from every tag
+_NO_SAVED_VALUE = re.compile(
+    rb"(?:</(?:\w+:)?f>|<(?:\w+:)?f(?:\s[^<>]*)?/>)\s*"
+    rb"(?:<(?:\w+:)?v(?:\s[^<>]*)?(?:/>|></(?:\w+:)?v>)\s*)?</(?:\w+:)?c>"
+)
 
 
 class FileReadError(ValueError):
@@ -175,6 +183,12 @@ def formula_cells_without_values(path: Path, sheet: str | None) -> int:
     path = Path(path)
     if path.suffix.lower() not in EXCEL_EXTENSIONS or path.stat().st_size > 5 * 1024 * 1024:
         return 0
+    # counting them reads the workbook twice, so first a quick look whether there are any
+    with zipfile.ZipFile(path) as z:
+        parts = [i for i in z.infolist() if i.filename.endswith(".xml")]
+        # read(limit), not read(): the size a file states can be a lie
+        if all(i.file_size <= _QUICK_LOOK and not _NO_SAVED_VALUE.search(z.open(i).read(_QUICK_LOOK)) for i in parts):
+            return 0
     from openpyxl import load_workbook
 
     wb_f = load_workbook(path, data_only=False, read_only=True)
