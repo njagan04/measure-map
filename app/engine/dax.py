@@ -18,7 +18,7 @@ _TOKEN = re.compile(
     (?P<str>"(?:[^"]|"")*"?)
   | (?P<cmt>//[^\n]*|--[^\n]*|/\*.*?(?:\*/|\Z))
   | (?P<qt>'(?:[^']|'')+')
-  | (?P<br>\[(?:[^\]]|\]\])*\])
+  | (?P<br>\[(?:[^\]]|\]\])*(?:\]|(?<!\])\Z))
   | (?P<num>\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+)
   | (?P<word>[A-Za-z_][\w.]*)
   | (?P<ws>\s+)
@@ -113,21 +113,6 @@ def tokenize(expression: str) -> list[tuple[str, str, int]]:
     return [
         (m.lastgroup, m.group(), m.start()) for m in _TOKEN.finditer(expression) if m.lastgroup not in ("ws", "cmt")
     ]
-
-
-def strip_comments(expression: str) -> str:
-    if not isinstance(expression, str):
-        return ""
-    return _TOKEN.sub(lambda m: " " if m.lastgroup == "cmt" else m.group(), expression)
-
-
-def strip_noise(expression: str) -> str:
-    """Comments removed and string contents blanked (for keyword sniffing)."""
-    if not isinstance(expression, str):
-        return ""
-    return _TOKEN.sub(
-        lambda m: " " if m.lastgroup == "cmt" else '""' if m.lastgroup == "str" else m.group(), expression
-    )
 
 
 def _unbracket(token: str) -> str:

@@ -5,6 +5,7 @@ import zipfile
 
 import pytest
 
+from app.engine.dax import tokenize
 from app.engine.values import _PLAIN, _parse_text, parse_number
 from app.sources.files import _NO_SAVED_VALUE, formula_cells_without_values
 
@@ -56,4 +57,11 @@ def test_formulas_without_a_saved_value_are_still_counted(tmp_path, cell, missin
 def test_a_file_made_to_be_slow_is_searched_quickly(tag):
     start = time.perf_counter()
     assert not _NO_SAVED_VALUE.search(tag * 100_000)
+    assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize(("read", "text"), [(parse_number, "1" + " " * 30_000 + "1"), (tokenize, "[" * 30_000)])
+def test_text_made_to_be_slow_is_read_quickly(read, text):
+    start = time.perf_counter()
+    read(text)
     assert time.perf_counter() - start < 2

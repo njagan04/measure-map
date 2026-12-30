@@ -88,6 +88,8 @@ def parse_number(value: Any) -> float | None:
 @lru_cache(maxsize=_REMEMBERED)
 def _parse_text(text: str) -> float | None:
     s = text.strip()
+    if len(s) > 200:  # no number is this long, and the patterns below get slow on long runs of spaces
+        return None
     for space in (" ", " ", " "):  # no-break / narrow (French thousands) / thin spaces
         s = s.replace(space, " ")
     if s.lower() in _NULL_TOKENS:
