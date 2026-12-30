@@ -180,7 +180,7 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
             shown = lp.visuals[spots[v["id"]]]
             v["box"] = shown.box
             v["z"] = shown.z
-            v["hidden"] = shown.hidden
+            v["chain"] = shown.chain
             v["parts"] = shown.parts
             v["sort"] = shown.sort
             v["look"] = css_look(shown.look, loaded.theme)
@@ -198,9 +198,16 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
         page["size"] = lp.size
         page["look"] = css_look(lp.look, loaded.theme)
         page["decorations"] = [
-            {"type": d.visual_type, "box": d.box, "text": d.text, "z": d.z, "look": css_look(d.look, loaded.theme)}
+            {
+                "type": d.visual_type,
+                "box": d.box,
+                "text": d.text,
+                "z": d.z,
+                "chain": d.chain,
+                "look": css_look(d.look, loaded.theme),
+            }
             for d in lp.decorations
-            if d.box and not d.hidden
+            if d.box
         ]
         page_list.append(page)
 
@@ -254,6 +261,7 @@ def build_overview(loaded: LoadedModel, graph: GraphStore) -> dict[str, Any]:
         "name": loaded.name,
         "format": loaded.file_format,
         "warnings": loaded.warnings,
+        "bookmarks": loaded.bookmarks,
         "colours": [css_look({"fill": c}, [])["fill"] for c in loaded.theme[2:8]],
         "counts": {
             "pages": len(page_list),

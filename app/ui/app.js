@@ -21,6 +21,9 @@ let turn = 0; // counts moves, so a slow answer never pulls the person back
 let queries = []; // what the Query pane shows for the lineage on screen
 let past = []; // what was focused before, for Back
 let open = new Set(); // unfolded tables
+let marks = new Map(); // what bookmarks changed on each page: "page/item" -> hidden
+let marked = null; // the bookmark on screen
+let before = null; // the page before this one, for a Back button in the report
 let info = new Map(); // id -> measure, column, table or visual, with its type
 const images = new Map(); // pictures already asked for
 const compare = { left: null, right: null, out: null, tolerance: 0 };
@@ -56,6 +59,8 @@ function show(data) {
   turn++;
   model = data;
   images.clear();
+  marks = new Map();
+  marked = before = null;
   HUES = data.colours.map((c, i) => c || HUES[i]);
   while (HUES.length < 6) HUES.push(HUES[0]);
   focus = null;
@@ -115,7 +120,7 @@ const recentFiles = (files, forgot) => files.map((f) =>
 
 function renderTabs() {
   $("tabs").replaceChildren(...model.pages.map((p) =>
-    h("button", { class: p === page ? "on" : "", "aria-current": String(p === page), onclick: () => { turn++; page = p; focus = null; past = []; view = "report"; render(); } }, p.name + (p.hidden ? " (hidden)" : ""))));
+    h("button", { class: p === page ? "on" : "", "aria-current": String(p === page), onclick: () => turnTo(p) }, p.name + (p.hidden ? " (hidden)" : ""))));
   $("tabs").querySelector(".on")?.scrollIntoView({ block: "nearest", inline: "nearest" });
 }
 
@@ -139,14 +144,13 @@ function renderData() {
 }
 
 // ----------------------------------------------------------------- the Query pane
-/** The formula of a measure, column or table, or the sum a visual makes itself (`opens` is then the column). */
+/** The DAX of a field, or the sum a visual makes itself (`opens` is then the column). Power Query only for the table that was opened. */
 function queryOf({ id, opens }) {
-  const x = info.get(opens || id), table = info.get(x?.table);
+  const x = info.get(opens || id), note = (text) => h("p", { class: "soft" }, text);
   if (!x) return h("p", { class: "bad" }, "The report uses this field, but the model doesn't have it.");
-  const own = x.expression && [h("h3", {}, language(x)), code(x.expression.trim())];
-  const from = x.type === "COLUMN" && !own && table?.expression && [h("p", { class: "soft" }, `Comes with the table ${table.name}:`), h("h3", {}, language(table)), code(table.expression.trim())];
-  if (opens) return [h("h3", {}, "DAX"), code(id), h("p", { class: "soft" }, "No written measure: the visual adds up this column itself."), own || from];
-  return own || from || h("p", { class: "soft" }, "The file has no query for this.");
+  if (opens) return [h("h3", {}, "DAX"), code(id), x.expression && [h("h3", {}, x.name), code(x.expression.trim())]];
+  if (x.expression && (language(x) === "DAX" || focus?.id === id)) return [h("h3", {}, language(x)), code(x.expression.trim())];
+  return note(x.expression ? "No DAX. Its Power Query is under its name in the Data list." : "No DAX.");
 }
 /** Shows the query of one field, or of everything on screen: open for what a visual shows, unless that is a long list. */
 function showQuery(one) {
@@ -178,6 +182,31 @@ async function go(id, from, back) {
   render();
   document.querySelector("#tree .on")?.scrollIntoView({ block: "nearest" });
   fly(start, document.querySelector(".stage"));
+}
+function turnTo(p) {
+  turn++;
+  if (p !== page) before = page;
+  page = p;
+  focus = null;
+  past = [];
+  view = "report";
+  render();
+}
+/** Is a visual or shape hidden now: by itself or with its group, in the report or by a bookmark. */
+const isHidden = (p, x) => x.chain.some(([name, hidden]) => marks.get(`${p.id}/${name}`) ?? hidden);
+/** Shows the report as a bookmark has it; null brings the report back as it was saved. */
+function showBookmark(b) {
+  if (!b) marks.clear();
+  for (const [id, items] of Object.entries(b?.hides || {})) for (const [name, hidden] of Object.entries(items)) marks.set(`${id}/${name}`, hidden);
+  marked = b;
+  turnTo(model.pages.find((p) => p.id === b?.page) || page);
+}
+/** What a click on a button of the report does, or null: [what it says, what it does]. */
+function action({ look: { link } }) {
+  if (!link) return null;
+  if (link.kind === "Back") return before && [`Back to ${before.name}`, () => turnTo(before)];
+  const to = (link.kind === "Bookmark" ? model.bookmarks : model.pages).find((x) => x.id === link.to);
+  return to && (link.kind === "Bookmark" ? [`Bookmark: ${to.name}`, () => showBookmark(to)] : [`Go to ${to.name}`, () => turnTo(to)]);
 }
 function goBack() {
   if (past.length) return go(past.pop(), null, true);
@@ -220,7 +249,7 @@ function paper(p, scale, visual, full) {
   const [w, height] = p.size;
   const place = (el, { box, z }) => { el.style.zIndex = z; [["left", 0], ["top", 1], ["width", 2], ["height", 3]].forEach(([k, i]) => (el.style[k] = `${box[i]}px`)); return el; };
   const inner = h("div", { class: "paper-in", css: { width: `${w}px`, height: `${height}px`, transform: `scale(${scale})`, background: full && p.look.back_colour } },
-    full && p.decorations.map((d) => decoration(d, image)), p.visuals.filter((v) => v.box.length && !v.hidden).map((v) => place(visual(info.get(v.id)), v)));
+    full && p.decorations.filter((d) => !isHidden(p, d)).map((d) => decoration(d, image, action(d))), p.visuals.filter((v) => v.box.length && !isHidden(p, v)).map((v) => place(visual(info.get(v.id)), v)));
   if (full && p.look.image) image(inner, p.look.image);
   return h("div", { class: "paper", css: { width: `${w * scale}px`, height: `${height * scale}px` } },
     inner);
@@ -228,7 +257,7 @@ function paper(p, scale, visual, full) {
 function renderPage() {
   const area = h("div", { class: "desk" });
   $("view").replaceChildren(area);
-  if (!page.visuals.length) return area.replaceChildren(h("p", { class: "soft" }, "This page has no visuals that show data."));
+  if (!page.visuals.length && !page.decorations.length) return area.replaceChildren(h("p", { class: "soft" }, "This page has no visuals that show data."));
   const scale = Math.min((area.clientWidth - 40) / page.size[0], (area.clientHeight - 100) / page.size[1]);
   area.replaceChildren(
     paper(page, scale, (v) => {
@@ -237,6 +266,7 @@ function renderPage() {
       return visualBox(v, props);
     }, true),
     h("p", { class: "soft" }, "Click a visual to see what it uses. Grey bars stand for values, which are not read."));
+  if (marks.size) area.append(h("p", { class: "soft" }, marked ? ["Shown as in the bookmark ", h("b", {}, marked.name), ". "] : "Changed by a bookmark. ", h("button", { class: "tool", onclick: () => showBookmark(null) }, "Back to the saved report")));
   // visuals that lie under others can't be clicked on the page, so they are listed below it
   const under = [...area.querySelectorAll(".live")].filter((el) => {
     const r = el.getBoundingClientRect();
@@ -244,7 +274,7 @@ function renderPage() {
   }).map((el) => info.get(el.dataset.id));
   const list = (text, visuals) => visuals.length && area.append(h("p", { class: "soft" }, text, visuals.map((v) => [h("button", { class: "tool", onclick: () => go(v.id) }, v.title), " "])));
   list("Behind other visuals: ", under);
-  list("Hidden in the report: ", page.visuals.filter((v) => v.hidden));
+  list("Hidden in the report: ", page.visuals.filter((v) => isHidden(page, v)));
 }
 
 // --------------------------------------------------------------- lanes of cards
@@ -258,7 +288,7 @@ function cardsOf(nodes, laneOf) {
     const key = `${lane} ${id}`;
     if (!cards.has(key)) {
       const t = info.get(id);
-      cards.set(key, { id, name: t?.name ?? (id === "?" ? "Not in the model" : id), source: { calculated: "calculated table", parameter: "field parameter" }[t?.kind] ?? (n.type !== "MEASURE" && t?.source ? `from ${t.source.split(/[/\\]/).pop()}` : null), rows: [] });
+      cards.set(key, { id, name: t?.name ?? (id === "?" ? "Not in the model" : id), source: { calculated: "calculated table", parameter: "field parameter" }[t?.kind], rows: [] });
       if (!lanes.has(lane)) lanes.set(lane, []);
       lanes.get(lane).push(cards.get(key));
     }
@@ -288,7 +318,7 @@ function laneEl(title, cards, tag) {
   return h("div", { class: "lane" }, h("h3", {}, title), cards.map((c) =>
     h("div", { class: `card ${c.id === "?" ? "gone" : ""}` },
       h("button", { class: "head", "data-node": c.id, "data-alone": c.id, disabled: c.id === "?" || c.plain, title: c.name }, icon("TABLE"), h("span", {}, c.name)),
-      c.source && h("div", { class: "source", title: info.get(c.id)?.source }, c.source),
+      c.source && h("div", { class: "source" }, c.source),
       c.rows.map((n) => h("button", { class: "field", "data-node": n.id, title: n.opens || info.has(n.id) ? n.name : `${n.name}\nThe report uses this field, but the model doesn't have it`, "data-alone": n.opens || n.id }, icon(n.type), h("span", {}, n.name), tag?.(n) && h("small", {}, tag(n)))))));
 }
 /** What a link says, read from left to right. */
@@ -367,7 +397,10 @@ function routes(columns, links, box) {
  * The lines on a board, between elements marked data-node. Nothing picked: one soft line
  * per card, and one to every visual. Picked: the exact path of that field; everything else fades.
  */
+const LINES = ["#0f6cbd", "#c4500c", "#107c41", "#8764b8", "#c2327d", "#008083", "#8a6100", "#3b3fb6", "#a4262c", "#5d7a00"];
 function wires(board, edges) {
+  // every table has its own colour, and so have the lines that leave it; the table in focus stays grey
+  if (!edges[0]?.joins) board.querySelectorAll(".card:not(.me)").forEach((c, i) => c.style.setProperty("--line-colour", LINES[i % LINES.length]));
   const svg = h("svg", { class: "lines" });
   board.prepend(svg);
   let line = null; // the edges of the line that was clicked
@@ -385,7 +418,13 @@ function wires(board, edges) {
     });
     return { ids: up.union(down), has: (e) => (up.has(e.from) && up.has(e.to)) || (down.has(e.from) && down.has(e.to)) };
   }
+  /** Where a line to this id ends: the field or visual itself, its card, or the name of its page while that is closed. */
+  function end(id, exact) {
+    const el = spot.get(id), shut = el.closest("details:not([open])");
+    return shut ? shut.firstElementChild : exact || el.matches(".result") ? el : el.closest(".card") || el;
+  }
   function paint() {
+    board.querySelectorAll(".lane, .right").forEach((l) => { l.style.top = `${Math.min(8, board.clientHeight - l.offsetHeight - 8)}px`; }); // a column taller than the board scrolls to its end before it stays put
     const base = board.getBoundingClientRect(), wide = board.scrollWidth > board.clientWidth;
     board.classList.toggle("wide", wide); // the columns then slide under the visual
     const box = (el) => { const r = el.getBoundingClientRect(), l = r.left - base.left + board.scrollLeft, t = r.top - base.top + board.scrollTop; return { l, r: l + r.width, t, b: t + r.height, y: t + Math.min(r.height / 2, 90) }; };
@@ -393,18 +432,19 @@ function wires(board, edges) {
     for (const e of edges) {
       if (kept && !kept.has(e)) continue;
       const hot = line ? line.includes(e) : path?.has(e);
-      const [a, b] = [e.from, e.to].map((id) => (hot || spot.get(id).matches(".result") ? spot.get(id) : spot.get(id).closest(".card") || spot.get(id)));
+      const a = end(e.from, hot), b = end(e.to, hot);
       if (!a.getClientRects().length || !b.getClientRects().length) continue; // hidden
       if (a === b || a.closest(".card") === b || b.closest(".card") === a || (a.classList.contains("head") && a.closest(".card") === b.closest(".card"))) continue;
       if (!pairs.has(a)) pairs.set(a, new Map());
       const key = `${number_of(b)}${e.filter ? "f" : ""}${hot ? "h" : ""}`, old = pairs.get(a).get(key);
-      pairs.get(a).set(key, { a, b, key, hot, filter: e.filter, edges: [...(old?.edges || []), e] });
+      const run = b.matches("summary") ? `from ${number_of(a)}${e.filter ? "f" : ""}` : key; // one line from a card to all pages, which branches at their names
+      pairs.get(a).set(key, { a, b, key: run, hot, filter: e.filter, edges: [...(old?.edges || []), e] });
     }
     const links = [...pairs.values()].flatMap((m) => [...m.values()]), out = new Map();
     const d = routes([...board.querySelectorAll(".lane, .right")].filter((l) => l.getClientRects().length), links, box);
     links.forEach((x, n) => d[n] && out.set(d[n], out.has(d[n]) ? { ...out.get(d[n]), edges: [...out.get(d[n]).edges, ...x.edges] } : x));
     svg.replaceChildren(h("marker", { id: "arrow", viewBox: "0 0 8 8", refX: 7, refY: 4, markerWidth: 8, markerHeight: 8, markerUnits: "userSpaceOnUse", orient: "auto" }, h("path", { d: "M0 0L8 4L0 8z", fill: "context-stroke", stroke: "none" })), ...[...out].sort((a, b) => !!a[1].hot - !!b[1].hot).flatMap(([d, x]) => [
-      h("path", { d, "marker-end": "url(#arrow)", class: `link ${x.filter ? "filter" : ""} ${x.hot ? "near" : near ? "far" : ""}` }),
+      h("path", { d, "marker-end": "url(#arrow)", css: { "--line-colour": x.a.closest(".card")?.style.getPropertyValue("--line-colour") || null }, class: `link ${x.filter ? "filter" : ""} ${x.hot ? "near" : near ? "far" : ""}` }),
       h("path", { d, class: "hit", onclick: (e) => { e.stopPropagation(); follow(x.edges, e); } })]));
   }
   /** A click on a line: light up the fields it joins, and say what the link is. */
@@ -431,15 +471,16 @@ function wires(board, edges) {
     paint();
   }
   new ResizeObserver(paint).observe(board); // the window or the Query pane got another size
+  board.querySelectorAll("details").forEach((d) => d.addEventListener("toggle", paint));
   board.addEventListener("scroll", paint); // the visual stays put while the cards scroll
-  board.querySelectorAll("button[data-node]").forEach((el) => { // pointing at a field shows its path
-    el.addEventListener("mouseenter", () => line || kept || mark(el.dataset.node));
+  board.querySelectorAll("button[data-node], .thumb-name").forEach((el) => { // pointing at a field, a table or a page shows its path
+    el.addEventListener("mouseenter", () => line || kept || mark(el));
     el.addEventListener("mouseleave", () => line || kept || mark(null));
   });
   board.addEventListener("click", (e) => {
     const el = e.target.closest("[data-alone]");
     if (el) only(el.classList.contains("alone") ? null : el);
-    else if (!e.target.closest("button, .pop")) kept && !line ? only(null) : mark(null); // a click beside everything undoes the last one
+    else if (!e.target.closest("button, summary, .pop")) kept && !line ? only(null) : mark(null); // a click beside everything undoes the last one
   });
   if (board.querySelector(".stage")) board.scrollLeft = board.scrollWidth; // too many columns: start at the measures next to the visual
   paint();
@@ -449,12 +490,13 @@ function wires(board, edges) {
     board.querySelectorAll(".away, .alone").forEach((x) => x.classList.remove("away", "alone"));
     kept = null;
     board.classList.toggle("only", !!el);
-    if (!el) { showQuery(); return paint(); }
+    if (!el) { count(); showQuery(); return paint(); }
     const head = el.classList.contains("head"), x = info.get(el.dataset.alone);
     kept = walk(head ? [...el.closest(".card").querySelectorAll("[data-node]")].map((n) => n.dataset.node) : [el.dataset.node]); // a table stands for its fields here
     const gone = (n) => !kept.ids.has(n.dataset.node);
     board.querySelectorAll(".field").forEach((n) => { n.classList.toggle("away", gone(n)); });
     for (const box of [".card:not(.me)", ".thumb", ".lane:not(.self)"]) board.querySelectorAll(box).forEach((b) => b.classList.toggle("away", ![...b.querySelectorAll("[data-node]")].some((n) => !gone(n))));
+    count();
     el.classList.add("alone");
     const name = el.querySelector("span:not(.icon)").textContent, node = el.dataset.node;
     showQuery({ id: node, name, type: node === x?.id ? x.type : x ? "MEASURE" : "MISSING", opens: x && node !== x.id && x.id });
@@ -462,12 +504,18 @@ function wires(board, edges) {
     board.scrollLeft = board.querySelector(".stage") ? board.scrollWidth : 0;
     paint();
   }
-  function mark(id) {
+  /** The number next to a page: how many of its visuals are in the list now. */
+  function count() {
+    board.querySelectorAll(".thumb:not(.maybe)").forEach((t) => (t.querySelector("summary .soft").textContent = plural(t.querySelectorAll(".field:not(.away)").length, "visual")));
+  }
+  function mark(el) {
+    const all = el?.closest(el.matches(".head") ? ".card" : ".thumb-name") && el.parentElement; // a table or a page stands for all that is in it
+    const ids = all ? [...all.querySelectorAll("[data-node]")].map((n) => n.dataset.node) : el ? [el.dataset.node] : [];
     line = null;
     board.querySelector(".pop")?.remove();
-    path = id ? walk([id]) : null;
+    path = ids.length ? walk(ids) : null;
     near = path?.ids;
-    board.querySelectorAll("[data-node]").forEach((el) => el.classList.toggle("chosen", el.dataset.node === id));
+    board.querySelectorAll("[data-node]").forEach((n) => n.classList.toggle("chosen", ids.length === 1 && n.dataset.node === ids[0]));
     light();
   }
 }
@@ -534,15 +582,14 @@ function renderField() {
   const maybe = new Set(focus.impact.maybe.map((n) => n.id));
   const pagesOf = (ids) => model.pages.map((p) => ({ p, visuals: p.visuals.filter((v) => ids.has(v.id)) })).filter((g) => g.visuals.length);
   const pages = pagesOf(users), also = pagesOf(maybe);
-  /** A page as a card: a small map of where, then every visual by name. */
+  /** A page by name. Opened: a small map of where, then every visual by name; the browser closes the page that was open (`name`). */
   const result = ({ p, visuals }, sure) => {
     const lit = new Set(visuals.map((v) => v.id));
-    return h("div", { class: `thumb ${sure ? "" : "maybe"}` },
-      h("button", { class: "thumb-name", title: `Open ${p.name}`, onclick: () => { turn++; page = p; focus = null; past = []; render(); } }, h("b", {}, p.name), h("span", { class: "soft" }, plural(visuals.length, "visual"))),
-      paper(p, 238 / p.size[0], (v) => h("i", { class: `spot ${lit.has(v.id) ? "lit" : ""}` })),
-      visuals.map((v) => h("button", { class: "field result", "data-node": sure ? v.id : null, title: v.title, onclick: (e) => go(v.id, e.currentTarget) }, icon("VISUAL"), h("span", {}, v.title), sure && !direct.has(v.id) && x.type !== "TABLE" ? h("small", {}, "indirect") : direct.get(v.id)?.filter ? h("small", {}, "filter") : v.hidden && h("small", {}, "hidden"))));
+    return h("details", { class: `thumb ${sure ? "" : "maybe"}`, name: "page" },
+      h("summary", { class: "thumb-name" }, h("b", {}, p.name), h("span", { class: "soft" }, plural(visuals.length, "visual"))),
+      h("button", { title: `Open ${p.name}`, onclick: () => turnTo(p) }, paper(p, 238 / p.size[0], (v) => h("i", { class: `spot ${lit.has(v.id) ? "lit" : ""}` }))),
+      visuals.map((v) => h("button", { class: "field result", "data-node": sure ? v.id : null, title: v.title, onclick: (e) => go(v.id, e.currentTarget) }, icon("VISUAL"), h("span", {}, v.title), sure && !direct.has(v.id) && x.type !== "TABLE" ? h("small", {}, "indirect") : direct.get(v.id)?.filter ? h("small", {}, "filter") : isHidden(p, v) && h("small", {}, "hidden"))));
   };
-  const risk = focus.impact.risk;
   const board = h("div", { class: "board" },
     [...up.keys()].sort((a, b) => (b || 99) - (a || 99)).map((l) => laneEl(l > 1 ? "Measures behind them" : "Built from", up.get(l))),
     h("div", { class: "lane self" }, h("h3", {}, x.type === "MEASURE" ? "This measure" : x.type === "TABLE" ? "This table" : "This column"),
@@ -550,13 +597,10 @@ function renderField() {
         h("div", { class: "fact-head" }, icon(x.type), h("b", {}, x.name)),
         x.description && h("p", {}, x.description),
         x.unresolved?.length > 0 && h("p", { class: "bad" }, `Not found in the model: ${x.unresolved.join(", ")}`),
-        x.source && h("p", { class: "soft" }, `Loaded from ${x.source}`),
-        h("p", {}, h("span", { class: `risk ${risk}` }, `${risk.toLowerCase()} risk to change`)),
-        h("p", {}, users.size ? `${plural(users.size, "visual")} on ${plural(pages.length, "page")} would change with it.` : "No visual in this report uses it."),
-        focus.impact.joins.length > 0 && [h("b", {}, "Relationships"), focus.impact.joins.map((j) => h("p", { class: "soft" }, j))])),
+        !users.size && h("p", { class: "soft" }, "No visual in this report uses it."))),
     [...down.keys()].sort((a, b) => a - b).map((l) => laneEl(l > 1 ? "Used by those" : "Used by", down.get(l))),
-    (pages.length || also.length) > 0 && h("div", { class: "lane pages" }, pages.length > 0 && [h("h3", {}, "Visuals that show it"), pages.map((g) => result(g, true))], also.length > 0 && [h("h3", {}, "May be affected through a relationship"), also.map((g) => result(g, false))]));
-  $("view").replaceChildren(h("div", { class: "sheet" }, header(x.name, x.type === "TABLE" ? "Table" : `${x.type === "MEASURE" ? "Measure" : "Column"} in ${info.get(x.table)?.name}`, users.size ? "Click a visual to open it" : ""), board));
+    (pages.length || also.length) > 0 && h("div", { class: "lane pages" }, pages.length > 0 && [h("h3", {}, `Used by ${plural(users.size, "visual")} on ${plural(pages.length, "page")}`), pages.map((g) => result(g, true))], also.length > 0 && [h("h3", {}, "May be affected through a relationship"), also.map((g) => result(g, false))]));
+  $("view").replaceChildren(h("div", { class: "sheet" }, header(x.name, x.type === "TABLE" ? "Table" : `${x.type === "MEASURE" ? "Measure" : "Column"} in ${info.get(x.table)?.name}`, users.size ? "Click a page to see its visuals" : ""), board));
   const home = (id) => (own.has(id) ? x.id : id); // a table's columns are the table itself here
   wires(board, focus.edges.map((e) => ({ ...e, from: home(e.from), to: home(e.to), real: e })));
   queries = [x];
@@ -716,7 +760,7 @@ addEventListener("keydown", (e) => {
     const opened = document.querySelector(".pop") ? document.querySelector(".board") : document.querySelector(".alone");
     if (opened) opened.click();
     else goBack();
-  }
+  } else if (e.key === "Escape" && view === "report" && marks.size) showBookmark(null);
 });
 let resizing;
 new ResizeObserver(() => { // the window or a pane got another size: fit the page again (a lineage redraws its own lines)
