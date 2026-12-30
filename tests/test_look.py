@@ -6,7 +6,7 @@ import json
 import zipfile
 
 from app.connectors.look import css_look, look_of, read_image, read_theme
-from app.connectors.pbip import hidden_items, parse_visual_json
+from app.connectors.pbip import chain_of, parse_visual_json
 
 
 def _literal(value):
@@ -98,8 +98,9 @@ def test_a_chart_is_read_as_the_report_sets_it_up():
 
 def test_what_is_in_a_hidden_group_is_hidden():
     items = {"group": (True, None), "inner": (False, "group"), "chart": (False, "inner"), "card": (False, None)}
-    assert hidden_items(items) == {"group", "inner", "chart"}
-    assert hidden_items({"a": (False, "b"), "b": (False, "a")}) == set()
+    assert chain_of(items, "chart") == [["chart", False], ["inner", False], ["group", True]]
+    assert chain_of(items, "card") == [["card", False]]
+    assert len(chain_of({"a": (False, "b"), "b": (False, "a")}, "a")) == 2  # a damaged file: groups inside each other
 
 
 def test_a_slicer_keeps_the_value_it_was_saved_with():

@@ -8,7 +8,10 @@ The first version as a local app.
 
 ### Added
 - Power BI files are opened where they are, without a copy or a size limit. The original is never changed or deleted.
+- Lines have the colour of the table they come from; pointing at a table, a field or a page lights up its path.
+- In a lineage the visuals are grouped by page; one page is open at a time, which also makes scrolling faster. The Query pane shows only the DAX.
 - Large reports open faster: only the parts of the file that are needed get unpacked.
+- Buttons on a report page work: they open a bookmark, another page or the page before. Esc brings the saved report back.
 - Slicers are drawn by type (dropdown, list, buttons, range), in the same style as cards; the value they were saved with is in the tooltip.
 - Text boxes keep their own colours and sizes, and divider lines are drawn as lines.
 - Impact lists the visuals and measures that rely on a relationship, under "May be affected".

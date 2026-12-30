@@ -196,8 +196,8 @@ function sketch(v, w, height, dates) {
 }
 
 const ICONS = { back: "←", leftArrow: "←", rightArrow: "→", information: "ⓘ", help: "?", reset: "↺", bookmark: "⚑", filter: "▽" };
-/** Shapes, text boxes, buttons and pictures around the visuals. `image` puts one of the report's images on an element. */
-function decoration(d, image) {
+/** Shapes, text boxes, buttons and pictures around the visuals. `image` puts one of the report's images on an element; `act` is what a click does: [what it says, what it does]. */
+function decoration(d, image, act) {
   const [x, y, w, height] = d.box, k = d.look;
   if (k.shape === "line") { // a divider, not a box
     const flat = w >= height, thick = Math.max((k.line_width ?? 1) * PX, 0.7);
@@ -215,5 +215,12 @@ function decoration(d, image) {
     "justify-content": { left: "flex-start", right: "flex-end" }[k.align] || (d.type === "textbox" ? "flex-start" : "center"),
   } }, h("span", {}, k.text ?? (d.text || ICONS[k.icon])));
   if (k.image) image(el, k.image);
+  if (act) {
+    const [says, does] = act;
+    Object.entries({ role: "button", tabindex: 0, title: says, "aria-label": says }).forEach(([name, value]) => el.setAttribute(name, value));
+    el.classList.add("d-link");
+    el.onclick = does;
+    el.onkeydown = (e) => e.key === "Enter" && does();
+  }
   return el;
 }

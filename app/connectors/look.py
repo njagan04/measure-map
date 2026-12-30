@@ -122,6 +122,15 @@ def _lines(objects) -> list | None:
     return out or None
 
 
+def _link(container) -> dict | None:
+    """What a click on a button, shape or image does in the report: open a bookmark, a page, or go back."""
+    link = _properties(container, "visualLink")
+    kind, place = _plain(link.get("type")), _plain(link.get("bookmark")) or _plain(link.get("navigationSection"))
+    if _plain(link.get("show")) is False or kind not in ("Bookmark", "PageNavigation", "Back"):
+        return None
+    return {"kind": kind, "to": place} if place or kind == "Back" else None
+
+
 def look_of(objects, container) -> dict:
     fill, line, text = (_properties(objects, k) for k in ("fill", "outline", "text"))
     title, back, border = (_properties(container, k) for k in ("title", "background", "border"))
@@ -141,6 +150,7 @@ def look_of(objects, container) -> dict:
         "bold": _plain(text.get("bold")),
         "italic": _plain(text.get("italic")),
         "lines": _lines(objects),
+        "link": _link(container),
         "image": _image(_properties(objects, "general").get("imageUrl")),
         "mode": _plain(_properties(objects, "data").get("mode")),
         "title": _plain(title.get("show")),
