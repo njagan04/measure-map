@@ -7,15 +7,14 @@ Issues and pull requests are welcome. For a large change, please open an issue f
 Set the app up as in the [README](README.md), then:
 
 ```powershell
+.venv\Scripts\activate
 pip install -r requirements-dev.txt
 ruff check .
 ruff format --check .
 python -m pytest
-cd web
-npm run lint
-npm run build
-npm run typecheck
 ```
+
+After a change in `app/ui`, reload the page. After a change in the Python code, start the app again. For a change to speed, `python scripts/bench.py` times it before and after.
 
 Open pull requests against `dev`, not `main`: `main` holds what is released. Keep them small and focused, with a clear commit message saying what changed and why. Add a line to `CHANGELOG.md` when users will notice the change.
 
@@ -23,7 +22,7 @@ Open pull requests against `dev`, not `main`: `main` holds what is released. Kee
 
 | Rule | What it means |
 | --- | --- |
-| Nothing leaves the laptop | No cloud service, no telemetry. The API answers only its own page on the same computer |
+| Nothing leaves the laptop | No cloud service, no telemetry. The app answers only its own page on the same computer |
 | The user's file is theirs | A file opened in place is never copied, changed or deleted |
 | Files are not trusted | A path or name read from a file is checked by name before the file system is asked |
 | Say what is not known | When the app can't read or trace something it says so, instead of showing an empty result |
