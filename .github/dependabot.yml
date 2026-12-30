@@ -14,16 +14,6 @@ updates:
       python:
         patterns: ["*"]
 
-  - package-ecosystem: npm
-    directory: /web
-    target-branch: dev
-    schedule:
-      interval: weekly
-    groups:
-      web:
-        patterns: ["*"]
-        update-types: [minor, patch]
-
   - package-ecosystem: github-actions
     directory: /
     target-branch: dev

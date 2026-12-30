@@ -18,15 +18,17 @@ The first version as a local app.
 - Impact lists the visuals and measures that rely on a relationship, under "May be affected".
 
 ### Changed
-- The app answers only its own page on the same computer.
-- Removing a dashboard also removes the results, templates and investigations made from it.
+- Three views, Report, Model and Compare, replace the website. The app starts with a double-click on `Measure Map.cmd` and no longer needs Node.js.
+- The app answers only its own page on the same computer, with a key that is new on every start.
+- Removing a file from the list also removes what was saved about it.
 
 ### Fixed
 - Lineage now includes what a visual uses without showing it: a measure in its title, a colour rule, a field parameter or the sort order.
-- **Security:** a project zip, a report or a website can no longer make the app look at a network path, which would send the Windows sign-in to that server.
+- **Security:** a report or a website can no longer make the app look at a network path, which would send the Windows sign-in to that server.
 - A column used in a relationship is no longer called safe to delete.
 - Row counts are shown for `.pbix` tables.
 - A cell holding only a currency, such as `GBP`, no longer crashes the Excel reader.
 
 ### Removed
 - Hosting, sign-in, cloud storage, and the live Power BI and Tableau connections.
+- The database, export, templates and investigations.

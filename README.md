@@ -4,61 +4,53 @@ Understand a Power BI file, and check its numbers against Excel. Measure Map
 runs on your own laptop: it reads the file where it is, and nothing is sent
 anywhere.
 
-**Measure map**
-- **Lineage**: follow any visual, measure or column back to the Power Query source
-- **Impact**: what a change to a column, measure, table or relationship breaks, and what it may affect
-- **Measures**: the DAX, and where each one is used
-- **Health check**: broken references, unused fields, risky relationships and similar problems
+- **Report**: the report page, drawn from the file. Click a visual to see everything it is built from, back to the Power Query source, with the DAX behind it
+- **Model**: the tables and their relationships, and a list of things to check, such as broken references, unused fields and risky relationships
+- **Compare**: two tables from Excel or CSV files, such as the data exported from a visual and a finance workbook. Every row is marked as a match, a different value, or missing on one side, and the likely causes are ranked
 
-**Reconciliation**
-- Compare the data exported from a visual with an Excel or CSV tab, or any two tabs
-- Every row is marked as a match, a different value, or missing on one side
-- The likely causes of a difference are ranked, for example filters, timing, units or rounding
-- Save the setup as a template to run it again next month
+For a measure, column or table you also see what a change to it may break.
 
 ## Run it
 
-You need [Python](https://www.python.org/) 3.12 or 3.13 and [Node.js](https://nodejs.org/) 20.9 or newer.
+You need Windows and [Python](https://www.python.org/) 3.12 or 3.13.
 
 ```powershell
 git clone https://github.com/njagan04/measure-map
 cd measure-map
 python -m venv .venv
-.venv\Scripts\activate
-pip install -r requirements.txt
-cd web
-npm install
-npm run dev
+.venv\Scripts\python -m pip install -r requirements.txt
 ```
 
-Open http://localhost:3000 and choose **browse** to open a Power BI file.
-Next time, activate `.venv` again and run `npm run dev` in `web`.
+Then double-click `Measure Map.cmd`. It opens Measure Map in your browser; choose **Open** to pick a Power BI file.
+Close the black window to stop it. Always start it with this file: the address does not work without the key it adds.
 
 ## Files it reads
 
 | File | What you get |
 | --- | --- |
-| `.pbix` | Everything, including the rows stored in the model |
-| `.pbit`, `.bim` | The model without stored rows (`.bim` has no report pages) |
-| PBIP folder or zip | The model and report without stored rows |
-| `.xlsx`, `.xlsm`, `.csv`, `.tsv` | Data to reconcile |
+| `.pbix` | The model, the report and the number of rows in each table |
+| `.pbit` | The model and the report |
+| `.bim` | The model; there are no report pages in it |
+| `.pbip` | The model and the report of the project next to it. Page and report filters, folders and descriptions may be missing |
+| `.xlsx`, `.xlsm`, `.csv`, `.tsv` | Data to compare |
 
-**Large files:** a 670 MB `.pbix` opened in 8 to 15 seconds on a 16 GB laptop.
-Reading used 1.2 GB of memory and 1.6 GB of temporary disk space, which is
-freed afterwards. Files over 1 GB have not been tested yet.
+**Large files:** a 670 MB `.pbix` opened in 2 to 3 seconds on a 16 GB laptop. If the quick way of reading fails, the
+whole model is unpacked instead: 8 to 15 seconds, 1.2 GB of memory and 1.6 GB of temporary disk space, which is freed
+afterwards. Files over 1 GB have not been tested yet.
 
 ## Your data
 
-- **browse** and **+** open a Power BI file in place. It is never copied, changed or deleted
-- Dropping a file on the page saves a copy in `data/`, as do the Excel and CSV files you add
-- `data/` also holds what was read from each file and your results. Set `MEASURE_MAP_DATA_DIR` to keep it somewhere else
-- The API only answers its own page on the same computer
+- Files are opened in place. They are never copied, changed or deleted
+- What was read from a Power BI file is kept in `%LOCALAPPDATA%\Measure Map`, so it opens at once next time: names, formulas and layout, and the values its filters name, but no table rows. Removing a file from the list deletes it. Set `MEASURE_MAP_DATA_DIR` to keep it somewhere else
+- Excel and CSV files are read again for every comparison, and nothing of them is kept
+- The app answers only its own page on the same computer
 
 ## Limits
 
-- It cannot calculate a measure, because that needs the Power BI engine. To reconcile a visual, export its data from Power BI and add that file
+- It cannot calculate a measure, because that needs the Power BI engine. The numbers in a drawn visual are placeholders. To compare a visual, export its data from Power BI and pick that file
 - A report connected to a published dataset has no model inside. Open the dataset's own `.pbix`
 - Dependencies are read from the DAX text, so they are marked as inferred
+- Power Query steps that are not loaded into the model (staging queries) are not followed
 
 ## Development
 
@@ -66,8 +58,10 @@ Changes go to the `dev` branch; `main` holds releases. How to run the checks: [C
 
 | Folder | What is in it |
 | --- | --- |
-| `app/connectors` | Readers for Power BI files and exported files |
-| `app/engine` | Lineage, impact, health check, DAX and Power Query parsing, reconciliation |
-| `app/services`, `app/store`, `app/api` | Workflow, the local SQLite store, the API (docs at http://localhost:8000/docs) |
-| `web` | The Next.js web app |
+| `app/main.py`, `app/web.py` | What the page can ask for, and the small local server in front of it |
+| `app/ui` | The page: plain HTML, CSS and JavaScript, no build step |
+| `app/connectors` | Readers for Power BI files |
+| `app/sources` | The reader for Excel and CSV files |
+| `app/engine` | Lineage, impact, things to check, DAX and Power Query parsing, comparison |
+| `scripts/bench.py` | Times opening, lineage and comparing |
 | `samples`, `fixtures` | Made-up data for the tests. Never add a real Power BI file |
