@@ -295,9 +295,13 @@ class VisualDef:
     text: str = ""  # what a text box says
     look: dict = field(default_factory=dict)  # colours, image, title shown or not (see look.py)
     z: int = 0  # its place from back to front
-    hidden: bool = False  # by itself, or with the group it is in
+    chain: list[list] = field(default_factory=list)  # itself and its groups, see chain_of
     parts: list[dict] = field(default_factory=list)  # what is in each of its wells (axis, legend, values...)
     sort: str = ""  # "down" when its largest value comes first
+
+    @property
+    def hidden(self) -> bool:
+        return any(hidden for _, hidden in self.chain)
 
 
 def page_boxes(items: dict[str, tuple[dict, str | None]]) -> dict[str, list[float]]:
@@ -329,18 +333,14 @@ def page_boxes(items: dict[str, tuple[dict, str | None]]) -> dict[str, list[floa
     return out
 
 
-def hidden_items(items: dict[str, tuple[bool, str | None]]) -> set[str]:
-    """What is not shown, from name -> (hidden itself, name of its group)."""
-    out = set()
-    for name in items:
-        at, seen = name, set()
-        while at in items and at not in seen:
-            seen.add(at)
-            if items[at][0]:
-                out.add(name)
-                break
-            at = items[at][1]
-    return out
+def chain_of(items: dict[str, tuple[bool, str | None]], name: str) -> list[list]:
+    """An item and the groups it is in, each as [name, hidden by itself], from name -> (hidden by itself, its group).
+    It is hidden when any of them is."""
+    chain: list[list] = []
+    while name in items and all(name != seen for seen, _ in chain):
+        chain.append([name, items[name][0]])
+        name = items[name][1]
+    return chain
 
 
 def add_part(visual: VisualDef, role: str, ref: FieldRef, query_name: str | None, shown_as: str | None) -> None:
@@ -488,16 +488,14 @@ def parse_visuals(raws: dict[str, dict]) -> list[VisualDef]:
     """Everything on a page, back to front. Groups only move what is in them."""
     names = {raw.get("name", key): key for key, raw in raws.items()}
     boxes = page_boxes({n: (raws[k].get("position", {}), raws[k].get("parentGroupName")) for n, k in names.items()})
-    hidden = hidden_items(
-        {n: (raws[k].get("isHidden") is True, raws[k].get("parentGroupName")) for n, k in names.items()}
-    )
+    states = {n: (raws[k].get("isHidden") is True, raws[k].get("parentGroupName")) for n, k in names.items()}
     out = []
     for name, box in boxes.items():
         raw = raws[names[name]]
         if "visualGroup" not in raw:
             visual = parse_visual_json(names[name], raw)
             visual.box = box
-            visual.hidden = name in hidden
+            visual.chain = chain_of(states, name)
             out.append(visual)
     return out
 

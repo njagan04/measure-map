@@ -33,6 +33,7 @@ from app.connectors.base import (
     Table,
     make_relationship,
 )
+from app.connectors.bookmarks import read_bookmarks
 from app.connectors.look import DEFAULT_THEME, look_of, page_look, read_theme
 from app.connectors.pbip import (
     FieldRef,
@@ -40,9 +41,9 @@ from app.connectors.pbip import (
     VisualDef,
     _field_ref,
     add_part,
+    chain_of,
     column_id,
     filter_fields,
-    hidden_items,
     measure_id,
     other_fields,
     page_boxes,
@@ -109,6 +110,7 @@ class LoadedModel:
     unresolved: dict[str, list[str]] = field(default_factory=dict)  # object -> DAX refs that don't resolve
     warnings: list[str] = field(default_factory=list)
     theme: list[str] = field(default_factory=lambda: list(DEFAULT_THEME))
+    bookmarks: list[dict] = field(default_factory=list)
 
 
 @dataclass
@@ -335,16 +337,14 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
                 continue
             configs[config.get("name") or f"{page.id}-{i}"] = (config, vc)
         boxes = page_boxes({n: (vc, config.get("parentGroupName")) for n, (config, vc) in configs.items()})
-        hidden = hidden_items(
-            {
-                n: (
-                    (config.get("singleVisual") or {}).get("display", {}).get("mode") == "hidden"
-                    or (config.get("singleVisualGroup") or {}).get("isHidden") is True,
-                    config.get("parentGroupName"),
-                )
-                for n, (config, vc) in configs.items()
-            }
-        )
+        states = {
+            n: (
+                (config.get("singleVisual") or {}).get("display", {}).get("mode") == "hidden"
+                or (config.get("singleVisualGroup") or {}).get("isHidden") is True,
+                config.get("parentGroupName"),
+            )
+            for n, (config, vc) in configs.items()
+        }
         for name, box in boxes.items():
             config, vc = configs[name]
             single = config.get("singleVisual")
@@ -355,7 +355,7 @@ def _legacy_layout(layout: dict) -> tuple[list[LoadedPage], list[FieldRef]]:
             visual = VisualDef(
                 id=name, title="", visual_type=single.get("visualType", "unknown"), box=box, text=text_of(single)
             )
-            visual.hidden = name in hidden
+            visual.chain = chain_of(states, name)
             wells = {
                 p.get("queryRef"): role
                 for role, projections in (single.get("projections") or {}).items()
@@ -857,4 +857,6 @@ def load_model_file(path: Path) -> LoadedModel:
         raise ValueError(f"Can't read '{path.suffix}' files. Open a .pbix, .pbit, .bim or .pbip file.")
     model = loader(path)
     model.theme = read_theme(path)
+    chains = {p.id: {v.chain[0][0]: v.chain for v in p.visuals + p.decorations if v.chain} for p in model.pages}
+    model.bookmarks = read_bookmarks(path, chains)
     return model
