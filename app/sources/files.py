@@ -186,7 +186,8 @@ def formula_cells_without_values(path: Path, sheet: str | None) -> int:
     # counting them reads the workbook twice, so first a quick look whether there are any
     with zipfile.ZipFile(path) as z:
         parts = [i for i in z.infolist() if i.filename.endswith(".xml")]
-        if all(i.file_size <= _QUICK_LOOK and not _NO_SAVED_VALUE.search(z.read(i)) for i in parts):
+        # read(limit), not read(): the size a file states can be a lie
+        if all(i.file_size <= _QUICK_LOOK and not _NO_SAVED_VALUE.search(z.open(i).read(_QUICK_LOOK)) for i in parts):
             return 0
     from openpyxl import load_workbook
 
