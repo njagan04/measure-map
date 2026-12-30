@@ -13,6 +13,7 @@ import math
 import re
 from datetime import date, datetime, time
 from decimal import Decimal
+from functools import lru_cache
 from typing import Any
 
 _CURRENCY_SYMBOLS = "£$€¥₹₩₽¢"
@@ -22,6 +23,11 @@ _CURRENCY_CODES = re.compile(
 )
 _SUFFIXES = {"k": 1e3, "m": 1e6, "mn": 1e6, "mm": 1e6, "b": 1e9, "bn": 1e9, "t": 1e12}
 _NUMBER = re.compile(r"^(\d+(?:\.\d*)?|\.\d+)(?:e([+-]?\d+))?(k|m|mn|mm|b|bn|t)?$", re.I)
+# How nearly every number is written: -1234.5, 1,234,567.89, £1,234. Read at once; anything else takes the long way.
+_PLAIN = re.compile(r"(-?)[£$€]?([0-9]+(?:\.[0-9]+)?|[1-9][0-9]{0,2}(?:,[0-9]{3})+(?:\.[0-9]+)?)")
+_DIGIT = re.compile(r"\d")
+# A comparison reads the same cell several times, so the slow answers are remembered
+_REMEMBERED = 2**18
 _NULL_TOKENS = {"", "-", "—", "–", "n/a", "na", "null", "none", "nan", "#n/a", "(blank)", "blank", "#div/0!", "#value!"}
 _ISO_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}([ T]\d{2}:\d{2}(:\d{2}(\.\d+)?)?)?$")
 _INTEGRAL_FLOAT_STR = re.compile(r"^-?\d+\.0+$")
@@ -57,6 +63,12 @@ def is_blank(value: Any) -> bool:
 def parse_number(value: Any) -> float | None:
     """Best-effort numeric parse. Returns None when the value isn't a number
     (never raises) so callers can count what failed instead of crashing."""
+    if isinstance(value, str):
+        plain = _PLAIN.fullmatch(value)
+        if plain:
+            number = float(plain[2].replace(",", ""))
+            return None if math.isinf(number) else -number if plain[1] else number
+        return _parse_text(value) if _DIGIT.search(value) else None
     if value is None or isinstance(value, (datetime, date, time)):
         return None
     if isinstance(value, bool):
@@ -65,13 +77,17 @@ def parse_number(value: Any) -> float | None:
         return float(value)
     if isinstance(value, float):
         return None if math.isnan(value) else value
-    if hasattr(value, "item") and not isinstance(value, str):  # numpy scalars
+    if hasattr(value, "item"):  # numpy scalars
         try:
             return parse_number(value.item())
         except (TypeError, ValueError):
             return None
+    return _parse_text(str(value))
 
-    s = str(value).strip()
+
+@lru_cache(maxsize=_REMEMBERED)
+def _parse_text(text: str) -> float | None:
+    s = text.strip()
     for space in (" ", " ", " "):  # no-break / narrow (French thousands) / thin spaces
         s = s.replace(space, " ")
     if s.lower() in _NULL_TOKENS:
@@ -144,6 +160,8 @@ def normalize_key(value: Any, case_insensitive: bool = True) -> str:
     """Canonical string form of a key cell, so 2025 / 2025.0 / "2025",
     " Pump " / "pump", "Mar" / "March" and datetime(2026,3,1) / "2026-03-01"
     all line up on a join."""
+    if isinstance(value, str):
+        return _text_key(value, case_insensitive)
     if is_blank(value):
         return ""
     if isinstance(value, datetime):
@@ -160,8 +178,14 @@ def normalize_key(value: Any, case_insensitive: bool = True) -> str:
         return str(int(value)) if value.is_integer() else repr(value)
     if isinstance(value, int):
         return str(value)
+    return _text_key(str(value), case_insensitive)
 
-    s = " ".join(str(value).split())
+
+@lru_cache(maxsize=_REMEMBERED)
+def _text_key(text: str, case_insensitive: bool) -> str:
+    if is_blank(text):
+        return ""
+    s = " ".join(text.split())
     if _INTEGRAL_FLOAT_STR.match(s):
         s = s.split(".")[0]
     elif _ISO_DATE.match(s):
