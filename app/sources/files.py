@@ -39,10 +39,12 @@ _TOTAL_ROW = re.compile(
 )
 _YEARLIKE = re.compile(r"^(19|20)\d{2}$")
 _MAX_SCAN_ROWS = 30
+_QUICK_LOOK = 100 * 1024 * 1024  # unpacked; a larger part is only read piece by piece
 # A cell that ends after its formula, without a saved value: <c><f>A1*2</f></c>, or with an empty <v/>
+# [^<>] keeps it to one tag: a file made to be slow would otherwise be searched to its end from every tag
 _NO_SAVED_VALUE = re.compile(
-    rb"(?:</(?:\w+:)?f>|<(?:\w+:)?f(?:\s[^>]*)?/>)\s*"
-    rb"(?:<(?:\w+:)?v(?:\s[^>]*)?(?:/>|></(?:\w+:)?v>)\s*)?</(?:\w+:)?c>"
+    rb"(?:</(?:\w+:)?f>|<(?:\w+:)?f(?:\s[^<>]*)?/>)\s*"
+    rb"(?:<(?:\w+:)?v(?:\s[^<>]*)?(?:/>|></(?:\w+:)?v>)\s*)?</(?:\w+:)?c>"
 )
 
 
@@ -183,7 +185,8 @@ def formula_cells_without_values(path: Path, sheet: str | None) -> int:
         return 0
     # counting them reads the workbook twice, so first a quick look whether there are any
     with zipfile.ZipFile(path) as z:
-        if not any(_NO_SAVED_VALUE.search(z.read(n)) for n in z.namelist() if n.endswith(".xml")):
+        parts = [i for i in z.infolist() if i.filename.endswith(".xml")]
+        if all(i.file_size <= _QUICK_LOOK and not _NO_SAVED_VALUE.search(z.read(i)) for i in parts):
             return 0
     from openpyxl import load_workbook
 

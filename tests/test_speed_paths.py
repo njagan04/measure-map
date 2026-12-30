@@ -1,11 +1,12 @@
 """The quick ways in values.py and files.py must answer exactly as the long ways do."""
 
+import time
 import zipfile
 
 import pytest
 
 from app.engine.values import _PLAIN, _parse_text, parse_number
-from app.sources.files import formula_cells_without_values
+from app.sources.files import _NO_SAVED_VALUE, formula_cells_without_values
 
 
 @pytest.mark.parametrize(
@@ -49,3 +50,10 @@ def test_formulas_without_a_saved_value_are_still_counted(tmp_path, cell, missin
                 assert cell.encode() in data
             new.writestr(name, data)
     assert formula_cells_without_values(path, None) == missing
+
+
+@pytest.mark.parametrize("tag", [b"<f ", b"</f><v "])
+def test_a_file_made_to_be_slow_is_searched_quickly(tag):
+    start = time.perf_counter()
+    assert not _NO_SAVED_VALUE.search(tag * 100_000)
+    assert time.perf_counter() - start < 2
