@@ -18,7 +18,7 @@ The first version as a local app.
 - Impact lists the visuals and measures that rely on a relationship, under "May be affected".
 
 ### Changed
-- Three views, Report, Model and Compare, replace the website. The app starts with a double-click on `Measure Map.cmd` and no longer needs Node.js.
+- Three views, Report, Model and Reconcile, replace the website. The app starts with a double-click on `Measure Map.cmd` and no longer needs Node.js.
 - The app answers only its own page on the same computer, with a key that is new on every start.
 - Removing a file from the list also removes what was saved about it.
 
