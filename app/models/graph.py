@@ -9,11 +9,12 @@ traversals over this graph.
 Spec reference: Section 36 (Internal Graph Model), Section 3.3 (Explicit
 Uncertainty).
 """
+
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from enum import Enum
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -36,7 +37,7 @@ class Confidence(str, Enum):
 
 # Weakest -> strongest. Shared by every rollup so "weakest link" means the
 # same thing in lineage, investigations and reconciliations.
-CONFIDENCE_RANK: dict["Confidence", int] = {
+CONFIDENCE_RANK: dict[Confidence, int] = {
     Confidence.UNSUPPORTED: 0,
     Confidence.UNAVAILABLE: 1,
     Confidence.UNKNOWN: 2,
@@ -47,7 +48,7 @@ CONFIDENCE_RANK: dict["Confidence", int] = {
 }
 
 
-def weakest(*levels: "Confidence") -> "Confidence":
+def weakest(*levels: Confidence) -> Confidence:
     return min(levels, key=lambda c: CONFIDENCE_RANK[c])
 
 
@@ -70,11 +71,11 @@ class NodeType(str, Enum):
 
 
 class EdgeType(str, Enum):
-    USES = "USES"                # visual -> measure, visual -> column
-    DEPENDS_ON = "DEPENDS_ON"    # measure -> measure
+    USES = "USES"  # visual -> measure, visual -> column
+    DEPENDS_ON = "DEPENDS_ON"  # measure -> measure
     DERIVED_FROM = "DERIVED_FROM"  # column -> table, measure -> column
-    BELONGS_TO = "BELONGS_TO"    # column -> table (a column's data comes from its table)
-    RELATES_TO = "RELATES_TO"    # table -> table via relationship
+    BELONGS_TO = "BELONGS_TO"  # column -> table (a column's data comes from its table)
+    RELATES_TO = "RELATES_TO"  # table -> table via relationship
     FILTERED_BY = "FILTERED_BY"  # visual -> filter
     SOURCED_FROM = "SOURCED_FROM"  # table -> data source
     # Containment only (visual -> page -> report, measure -> its home
@@ -84,10 +85,16 @@ class EdgeType(str, Enum):
 
 
 # Edges whose direction means "my data comes from there".
-DATA_FLOW_EDGES = frozenset({
-    EdgeType.USES, EdgeType.DEPENDS_ON, EdgeType.DERIVED_FROM, EdgeType.BELONGS_TO, EdgeType.SOURCED_FROM,
-    EdgeType.FILTERED_BY,
-})
+DATA_FLOW_EDGES = frozenset(
+    {
+        EdgeType.USES,
+        EdgeType.DEPENDS_ON,
+        EdgeType.DERIVED_FROM,
+        EdgeType.BELONGS_TO,
+        EdgeType.SOURCED_FROM,
+        EdgeType.FILTERED_BY,
+    }
+)
 
 
 class Node(BaseModel):
@@ -95,7 +102,7 @@ class Node(BaseModel):
     type: NodeType
     platform: str = "powerbi"
     name: str
-    parent_id: Optional[str] = None
+    parent_id: str | None = None
     properties: dict[str, Any] = Field(default_factory=dict)
     version: str = "v1"
     confidence: Confidence = Confidence.KNOWN
@@ -110,15 +117,5 @@ class Edge(BaseModel):
     version: str = "v1"
 
 
-class CapabilityStatus(str, Enum):
-    """Per-extraction-mode capability, per spec Section 34."""
-
-    CAPABLE = "CAPABLE"
-    PARTIALLY_CAPABLE = "PARTIALLY_CAPABLE"
-    UNSUPPORTED = "UNSUPPORTED"
-    PERMISSION_DENIED = "PERMISSION_DENIED"
-    NOT_AVAILABLE = "NOT_AVAILABLE"
-
-
 def utcnow() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)

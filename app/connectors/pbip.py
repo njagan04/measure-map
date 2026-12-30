@@ -16,48 +16,56 @@ It can't return *data* (nothing is computed offline): pair it with
 exported files, or with the live PowerBIConnector, which uses this reader
 for visual bindings.
 """
+
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from app.connectors.base import (
-    BIConnector,
-    CapabilityError,
-    Column,
-    ConnectorCapabilities,
-    Measure,
-    Page,
-    QueryResult,
     Relationship,
-    Report,
-    SemanticModel,
-    Table,
-    Visual,
-    Workspace,
     make_relationship,
 )
-from app.engine.dax import extract_references
-from app.models.graph import CapabilityStatus
-from app.models.snapshot import FilterContext
+from app.connectors.look import look_of
 
 _NAME = r"'(?:[^']|'')+'|[^\s=]+(?:\s+[^\s=]+)*?"
-_OBJECT = re.compile(rf"^(table|measure|column|partition|calculationGroup|calculationItem|hierarchy)\s+({_NAME})\s*(=\s*(.*))?$")
+_OBJECT = re.compile(
+    rf"^(table|measure|column|partition|calculationGroup|calculationItem|hierarchy)\s+({_NAME})\s*(=\s*(.*))?$"
+)
 _PROP = re.compile(r"^([A-Za-z][\w]*)\s*:\s*(.*)$")
 _M_SOURCE = re.compile(
-    r'(Sql\.Databases?\s*\([^)]*\)|Snowflake\.Databases\s*\([^)]*\)|Excel\.Workbook\s*\(\s*File\.Contents\s*\([^)]*\)'
-    r'|Csv\.Document\s*\(\s*File\.Contents\s*\([^)]*\)|Web\.Contents\s*\([^)]*\)|SharePoint\.\w+\s*\([^)]*\)'
-    r'|Odbc\.\w+\s*\([^)]*\)|Oracle\.Database\s*\([^)]*\)|PostgreSQL\.Database\s*\([^)]*\)'
-    r'|GoogleBigQuery\.Database\s*\([^)]*\)|Databricks\.\w+\s*\([^)]*\)|AzureStorage\.\w+\s*\([^)]*\))'
+    r"(Sql\.Databases?\s*\([^)]*\)|Snowflake\.Databases\s*\([^)]*\)|Excel\.Workbook\s*\(\s*File\.Contents\s*\([^)]*\)"
+    r"|Csv\.Document\s*\(\s*File\.Contents\s*\([^)]*\)|Web\.Contents\s*\([^)]*\)|SharePoint\.\w+\s*\([^)]*\)"
+    r"|Odbc\.\w+\s*\([^)]*\)|Oracle\.Database\s*\([^)]*\)|PostgreSQL\.Database\s*\([^)]*\)"
+    r"|GoogleBigQuery\.Database\s*\([^)]*\)|Databricks\.\w+\s*\([^)]*\)|AzureStorage\.\w+\s*\([^)]*\))"
 )
 # Power BI's QueryAggregateFunction enum -> the DAX function it stands for.
-_AGG_FUNCTIONS = {0: "SUM", 1: "AVERAGE", 2: "DISTINCTCOUNT", 3: "MIN", 4: "MAX", 5: "COUNTA", 6: "MEDIAN",
-                  7: "STDEV.P", 8: "VAR.P"}
-_AGG_LABELS = {"SUM": "Sum", "AVERAGE": "Average", "DISTINCTCOUNT": "Count", "MIN": "Min", "MAX": "Max",
-               "COUNTA": "Count", "MEDIAN": "Median", "STDEV.P": "Standard deviation", "VAR.P": "Variance"}
+_AGG_FUNCTIONS = {
+    0: "SUM",
+    1: "AVERAGE",
+    2: "DISTINCTCOUNT",
+    3: "MIN",
+    4: "MAX",
+    5: "COUNTA",
+    6: "MEDIAN",
+    7: "STDEV.P",
+    8: "VAR.P",
+}
+_AGG_LABELS = {
+    "SUM": "Sum",
+    "AVERAGE": "Average",
+    "DISTINCTCOUNT": "Count",
+    "MIN": "Min",
+    "MAX": "Max",
+    "COUNTA": "Count",
+    "MEDIAN": "Median",
+    "STDEV.P": "Standard deviation",
+    "VAR.P": "Variance",
+}
 # QueryComparisonKind
 _COMPARISONS = {0: "=", 1: ">", 2: ">=", 3: "<", 4: "<="}
 
@@ -79,7 +87,7 @@ def _indent(line: str) -> int:
 class TmdlColumn:
     name: str
     data_type: str = "string"
-    expression: Optional[str] = None  # calculated column
+    expression: str | None = None  # calculated column
 
 
 @dataclass
@@ -93,7 +101,7 @@ class TmdlTable:
     name: str
     columns: list[TmdlColumn] = field(default_factory=list)
     measures: list[TmdlMeasure] = field(default_factory=list)
-    source: Optional[str] = None
+    source: str | None = None
 
 
 @dataclass
@@ -109,14 +117,23 @@ class TmdlRelationship:
     to_cardinality: str = "one"
 
     def to_relationship(self, model_id: str) -> Relationship:
-        return make_relationship(self.id, model_id, self.from_table, self.from_column, self.to_table, self.to_column,
-                                 from_cardinality=self.from_cardinality, to_cardinality=self.to_cardinality,
-                                 cross_filter=self.cross_filter, is_active=self.is_active)
+        return make_relationship(
+            self.id,
+            model_id,
+            self.from_table,
+            self.from_column,
+            self.to_table,
+            self.to_column,
+            from_cardinality=self.from_cardinality,
+            to_cardinality=self.to_cardinality,
+            cross_filter=self.cross_filter,
+            is_active=self.is_active,
+        )
 
 
-def parse_tmdl_table(text: str) -> Optional[TmdlTable]:
+def parse_tmdl_table(text: str) -> TmdlTable | None:
     lines = text.replace("\r\n", "\n").split("\n")
-    table: Optional[TmdlTable] = None
+    table: TmdlTable | None = None
     current: Any = None
     current_kind = None
     current_indent = 0
@@ -178,10 +195,12 @@ def parse_tmdl_table(text: str) -> Optional[TmdlTable]:
             flush()
             current.data_type = prop.group(2).strip()
             continue
-        if ind == current_indent + 1 and (prop or stripped.startswith("source =") or stripped.startswith("annotation ")):
+        if ind == current_indent + 1 and (
+            prop or stripped.startswith("source =") or stripped.startswith("annotation ")
+        ):
             flush()
             if stripped.startswith("source =") and current_kind == "partition":
-                rest = stripped[len("source ="):].strip()
+                rest = stripped[len("source =") :].strip()
                 if rest:
                     expr_lines.append(rest)
             continue
@@ -202,11 +221,19 @@ def parse_tmdl_relationships(text: str) -> list[TmdlRelationship]:
             ft, fc = _split_column(current["fromColumn"])
             tt, tc = _split_column(current["toColumn"])
             cf = current.get("crossFilteringBehavior", "oneDirection")
-            rels.append(TmdlRelationship(id=_unquote(current["id"]), from_table=ft, from_column=fc, to_table=tt, to_column=tc,
-                                         cross_filter="both" if "both" in cf.lower() else "single",
-                                         is_active=current.get("isActive", "true").lower() != "false",
-                                         from_cardinality=current.get("fromCardinality", "many"),
-                                         to_cardinality=current.get("toCardinality", "one")))
+            rels.append(
+                TmdlRelationship(
+                    id=_unquote(current["id"]),
+                    from_table=ft,
+                    from_column=fc,
+                    to_table=tt,
+                    to_column=tc,
+                    cross_filter="both" if "both" in cf.lower() else "single",
+                    is_active=current.get("isActive", "true").lower() != "false",
+                    from_cardinality=current.get("fromCardinality", "many"),
+                    to_cardinality=current.get("toCardinality", "one"),
+                )
+            )
 
     for line in text.replace("\r\n", "\n").split("\n"):
         stripped = line.strip()
@@ -234,7 +261,7 @@ class FieldRef:
     entity: str
     property: str
     kind: str  # measure | column | aggregation
-    aggregation: Optional[str] = None
+    aggregation: str | None = None
 
     def dax(self) -> str:
         from app.engine.dax import column_ref, measure_ref
@@ -256,59 +283,169 @@ class FieldRef:
 
 
 @dataclass
-class FilterCondition:
-    """A filter's selection, read from the report: field + operator + values.
-    Operators match FilterContext: in | not_in | > | >= | < | <=."""
-    field: FieldRef
-    operator: str
-    values: list[Any]
-
-
-@dataclass
 class VisualDef:
     id: str
     title: str
     visual_type: str
-    measures: list[FieldRef] = field(default_factory=list)   # values (measures or aggregated columns)
-    group_by: list[FieldRef] = field(default_factory=list)   # category / rows / axis columns
-    filters: list[FieldRef] = field(default_factory=list)    # visual-level filters
-    conditions: list[FilterCondition] = field(default_factory=list)  # what those filters select
-    filter_notes: list[str] = field(default_factory=list)    # filters that can't be applied outside Power BI
+    measures: list[FieldRef] = field(default_factory=list)  # values (measures or aggregated columns)
+    group_by: list[FieldRef] = field(default_factory=list)  # category / rows / axis columns
+    filters: list[FieldRef] = field(default_factory=list)  # visual-level filters
+    also_uses: list[FieldRef] = field(default_factory=list)  # titles, colour rules, field parameters, sorting...
+    box: list[float] = field(default_factory=list)  # x, y, width, height on the page
+    text: str = ""  # what a text box says
+    look: dict = field(default_factory=dict)  # colours, image, title shown or not (see look.py)
+    z: int = 0  # its place from back to front
+    chain: list[list] = field(default_factory=list)  # itself and its groups, see chain_of
+    parts: list[dict] = field(default_factory=list)  # what is in each of its wells (axis, legend, values...)
+    sort: str = ""  # "down" when its largest value comes first
+
+    @property
+    def hidden(self) -> bool:
+        return any(hidden for _, hidden in self.chain)
 
 
-def _entity(expr: dict, aliases: Optional[dict[str, str]] = None) -> str:
+def page_boxes(items: dict[str, tuple[dict, str | None]]) -> dict[str, list[float]]:
+    """Where each item sits on its page, from name -> (position, name of its
+    group). Items are drawn from back to front in the order returned."""
+
+    def number(position: dict, key: str) -> float:
+        value = position.get(key)
+        return float(value) if isinstance(value, int | float) else 0.0
+
+    def depth(name: str) -> list[float]:
+        """What is in a group is stacked within the group."""
+        path, seen = [], set()
+        while name in items and name not in seen:
+            seen.add(name)
+            path.insert(0, number(items[name][0], "z"))
+            name = items[name][1]
+        return path
+
+    out = {}
+    for name in sorted(items, key=depth):
+        position, group = items[name]
+        x, y = number(position, "x"), number(position, "y")
+        seen = {name}
+        while group in items and group not in seen:  # a position is relative to the group around it
+            seen.add(group)
+            x, y, group = x + number(items[group][0], "x"), y + number(items[group][0], "y"), items[group][1]
+        out[name] = [round(v, 1) for v in (x, y, number(position, "width"), number(position, "height"))]
+    return out
+
+
+def chain_of(items: dict[str, tuple[bool, str | None]], name: str) -> list[list]:
+    """An item and the groups it is in, each as [name, hidden by itself], from name -> (hidden by itself, its group).
+    It is hidden when any of them is."""
+    chain: list[list] = []
+    while name in items and all(name != seen for seen, _ in chain):
+        chain.append([name, items[name][0]])
+        name = items[name][1]
+    return chain
+
+
+def add_part(visual: VisualDef, role: str, ref: FieldRef, query_name: str | None, shown_as: str | None) -> None:
+    """Note a field with the well it is in and the name the report gives it."""
+    visual.parts.append(
+        {
+            "role": role,
+            "id": ref.label(),
+            "name": shown_as or ref.property,
+            "measure": ref.kind in ("measure", "aggregation"),
+            "query": query_name or "",
+            "function": ref.aggregation if ref.kind == "aggregation" else None,
+        }
+    )
+
+
+def sorted_by(query: dict) -> str:
+    """ "down" when the largest value comes first."""
+    try:
+        first = query["sortDefinition"]["sort"][0]
+        by_value = "Measure" in first["field"] or "Aggregation" in first["field"]
+        return "down" if by_value and first.get("direction") == "Descending" else ""
+    except (KeyError, IndexError, TypeError):
+        return ""
+
+
+def text_of(visual: dict) -> str:
+    """The words in a text box."""
+    try:
+        paragraphs = visual["objects"]["general"][0]["properties"]["paragraphs"]
+        return "\n".join("".join(str(r.get("value", "")) for r in p.get("textRuns", [])) for p in paragraphs).strip()
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return ""
+
+
+def _entity(expr: dict, aliases: dict[str, str] | None = None) -> str:
     ref = expr.get("SourceRef", {})
     if "Entity" in ref:
         return ref["Entity"]
     return (aliases or {}).get(ref.get("Source", ""), ref.get("Source", ""))
 
 
-def _field_ref(field_json: dict, aliases: Optional[dict[str, str]] = None) -> Optional[FieldRef]:
+def _field_ref(field_json: dict, aliases: dict[str, str] | None = None) -> FieldRef | None:
     """A field reference from a PBIR projection or a legacy prototypeQuery
     select (which uses a short alias -> entity map)."""
     for kind in ("Measure", "Column"):
         if kind in field_json:
             node = field_json[kind]
-            return FieldRef(entity=_entity(node.get("Expression", {}), aliases), property=node.get("Property", ""), kind=kind.lower())
+            return FieldRef(
+                entity=_entity(node.get("Expression", {}), aliases),
+                property=node.get("Property", ""),
+                kind=kind.lower(),
+            )
     if "Aggregation" in field_json:
         inner = _field_ref(field_json["Aggregation"].get("Expression", {}), aliases)
         if inner:
             inner.kind = "aggregation"
             inner.aggregation = _AGG_FUNCTIONS.get(field_json["Aggregation"].get("Function", 0), "SUM")
             return inner
+    if "Arithmetic" in field_json:  # "show value as": a percentage of the total, for example
+        return _field_ref(field_json["Arithmetic"].get("Left", {}), aliases)
     if "HierarchyLevel" in field_json:
         # date hierarchy (Year/Quarter/Month...) -> the underlying date column
         hier = field_json["HierarchyLevel"].get("Expression", {}).get("Hierarchy", {})
         variation = hier.get("Expression", {}).get("PropertyVariationSource")
         if variation:
-            return FieldRef(entity=_entity(variation.get("Expression", {}), aliases), property=variation.get("Property", ""), kind="column")
+            return FieldRef(
+                entity=_entity(variation.get("Expression", {}), aliases),
+                property=variation.get("Property", ""),
+                kind="column",
+            )
         entity = _entity(hier.get("Expression", {}), aliases)
         level = field_json["HierarchyLevel"].get("Level", "")
         return FieldRef(entity=entity, property=level, kind="column")
     return None
 
 
-def filter_fields(filters: list, aliases: Optional[dict[str, str]] = None) -> list[FieldRef]:
+def other_fields(raw: Any, visual: VisualDef, aliases: dict[str, str] | None = None) -> list[FieldRef]:
+    """Fields a visual relies on without showing them: a measure as its title,
+    a colour rule, a field parameter, the sort order. A `selector` only says
+    which data point some formatting belongs to, so it isn't a use."""
+    known = {f.label() for f in visual.measures + visual.group_by + visual.filters}
+    out: dict[str, FieldRef] = {}
+
+    def walk(node: Any, aliases: dict[str, str]) -> None:
+        if isinstance(node, list):
+            for item in node:
+                walk(item, aliases)
+        elif isinstance(node, dict):
+            if isinstance(node.get("From"), list):
+                aliases = {**aliases, **{f.get("Name"): f["Entity"] for f in node["From"] if f.get("Entity")}}
+            for kind in ("Measure", "Column", "HierarchyLevel"):
+                if isinstance(node.get(kind), dict):
+                    ref = _field_ref({kind: node[kind]}, aliases)
+                    if ref and ref.entity and ref.property and ref.label() not in known:
+                        out.setdefault(ref.label(), ref)
+            for key, value in node.items():
+                if key != "selector":
+                    walk(value, aliases)
+
+    walk(raw, aliases or {})
+    return list(out.values())
+
+
+def filter_fields(filters: list, aliases: dict[str, str] | None = None) -> list[FieldRef]:
     out = []
     for f in filters or []:
         expr = f.get("field") or f.get("expression") or {}
@@ -316,104 +453,6 @@ def filter_fields(filters: list, aliases: Optional[dict[str, str]] = None) -> li
         if ref and ref.property:
             out.append(ref)
     return out
-
-
-class _Unsupported(ValueError):
-    """A filter whose selection can't be reproduced outside Power BI."""
-
-
-def parse_literal(raw: Any) -> Any:
-    """Power BI query literals: 'text', 12L, 3.5D, 1.2M, true, null, datetime'2024-01-01T00:00:00'."""
-    if not isinstance(raw, str):
-        return raw
-    if raw == "null":
-        return None
-    if raw in ("true", "false"):
-        return raw == "true"
-    if len(raw) >= 2 and raw[0] == "'" and raw[-1] == "'":
-        return raw[1:-1].replace("''", "'")
-    m = re.match(r"^datetime'(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2}))?[^']*'$", raw)
-    if m:
-        return m.group(1) if not m.group(2) or m.group(2) == "00:00:00" else f"{m.group(1)}T{m.group(2)}"
-    m = re.match(r"^(-?\d+)L$", raw)
-    if m:
-        return int(m.group(1))
-    m = re.match(r"^(-?\d+(?:\.\d+)?(?:E[+-]?\d+)?)[DM]$", raw, re.I)
-    if m:
-        return float(m.group(1))
-    return raw
-
-
-def _literal(node: Any) -> Any:
-    if isinstance(node, dict) and "Literal" in node:
-        return parse_literal(node["Literal"].get("Value"))
-    kind = next(iter(node), "expression") if isinstance(node, dict) else "expression"
-    raise _Unsupported("relative date filter" if kind in ("DateSpan", "DateAdd", "Now") else f"{kind} value")
-
-
-def _column(node: dict, aliases: dict[str, str]) -> FieldRef:
-    ref = _field_ref(node, aliases)
-    if ref is None:
-        raise _Unsupported("filter on an expression")
-    if ref.kind == "measure":
-        raise _Unsupported(f"filter on the value of measure [{ref.property}]")
-    if ref.kind == "aggregation":
-        raise _Unsupported(f"filter on an aggregated value ({ref.output_name()})")
-    return ref
-
-
-def _conditions(cond: dict, aliases: dict[str, str]) -> list[FilterCondition]:
-    if "In" in cond:
-        node = cond["In"]
-        if "Table" in node:
-            raise _Unsupported("Top N filter (needs the Power BI engine to rank)")
-        if len(node.get("Expressions", [])) != 1:
-            raise _Unsupported("multi-column filter")
-        ref = _column(node["Expressions"][0], aliases)
-        return [FilterCondition(ref, "in", [_literal(row[0]) for row in node.get("Values", []) if row])]
-    if "Not" in cond:
-        inner = _conditions(cond["Not"].get("Expression", {}), aliases)
-        if len(inner) == 1 and inner[0].operator == "in":
-            return [FilterCondition(inner[0].field, "not_in", inner[0].values)]
-        raise _Unsupported("negated condition")
-    if "Comparison" in cond:
-        node = cond["Comparison"]
-        ref = _column(node.get("Left", {}), aliases)
-        op = _COMPARISONS.get(node.get("ComparisonKind", 0), "=")
-        value = _literal(node.get("Right", {}))
-        return [FilterCondition(ref, "in" if op == "=" else op, [value])]
-    if "And" in cond:
-        return _conditions(cond["And"].get("Left", {}), aliases) + _conditions(cond["And"].get("Right", {}), aliases)
-    if "Or" in cond:
-        parts = _conditions(cond["Or"].get("Left", {}), aliases) + _conditions(cond["Or"].get("Right", {}), aliases)
-        if parts and all(p.operator == "in" and p.field.label() == parts[0].field.label() for p in parts):
-            return [FilterCondition(parts[0].field, "in", [v for p in parts for v in p.values])]
-        raise _Unsupported("OR across different conditions")
-    raise _Unsupported(f"{next(iter(cond), 'unknown')} condition")
-
-
-def filter_conditions(filters: list, aliases: Optional[dict[str, str]] = None) -> tuple[list[FilterCondition], list[str]]:
-    """The selections behind a filter pane (visual, page or report level).
-    Returns the conditions that can be applied to the data, plus a note for
-    each filter that can't (Top N, measure-value, relative date...), so a
-    number pulled from the file is never silently less filtered than the
-    dashboard."""
-    conditions: list[FilterCondition] = []
-    notes: list[str] = []
-    for f in filters or []:
-        body = f.get("filter")
-        if not body or not body.get("Where"):
-            continue  # a field in the filter pane with nothing selected changes nothing
-        local = {**(aliases or {}), **{x.get("Name"): x.get("Entity") for x in body.get("From", []) if x.get("Entity")}}
-        ref = _field_ref(f.get("field") or f.get("expression") or {}, aliases)
-        label = ref.label() if ref else f.get("name", "filter")
-        try:
-            found = [c for w in body["Where"] for c in _conditions(w.get("Condition", {}), local)]
-        except _Unsupported as e:
-            notes.append(f"{label}: {e} — not applied")
-            continue
-        conditions += found
-    return conditions, notes
 
 
 def parse_visual_json(visual_id: str, raw: dict) -> VisualDef:
@@ -424,22 +463,41 @@ def parse_visual_json(visual_id: str, raw: dict) -> VisualDef:
         title = title_value.strip("'")
     except (KeyError, IndexError, TypeError):
         title = visual.get("title", {}).get("text", visual_id) if isinstance(visual.get("title"), dict) else visual_id
-    definition = VisualDef(id=visual_id, title=title, visual_type=visual.get("visualType", "unknown"))
+    definition = VisualDef(
+        id=visual_id, title=title, visual_type=visual.get("visualType", "unknown"), text=text_of(visual)
+    )
+    definition.look = look_of(visual.get("objects"), visual.get("visualContainerObjects"))
     for role, bucket in visual.get("query", {}).get("queryState", {}).items():
         for projection in bucket.get("projections", []):
             ref = _field_ref(projection.get("field", {}))
             if ref is None:
                 continue
+            add_part(definition, role, ref, projection.get("queryRef"), projection.get("displayName"))
             if ref.kind in ("measure", "aggregation"):
                 definition.measures.append(ref)
             else:
                 definition.group_by.append(ref)
+    definition.sort = sorted_by(visual.get("query", {}))
     raw_filters = raw.get("filterConfig", {}).get("filters", [])
     definition.filters = filter_fields(raw_filters)
-    definition.conditions, definition.filter_notes = filter_conditions(raw_filters)
-    if definition.title == visual_id and definition.measures:
-        definition.title = ", ".join(m.output_name() for m in definition.measures)
+    definition.also_uses = other_fields([visual, raw_filters], definition)
     return definition
+
+
+def parse_visuals(raws: dict[str, dict]) -> list[VisualDef]:
+    """Everything on a page, back to front. Groups only move what is in them."""
+    names = {raw.get("name", key): key for key, raw in raws.items()}
+    boxes = page_boxes({n: (raws[k].get("position", {}), raws[k].get("parentGroupName")) for n, k in names.items()})
+    states = {n: (raws[k].get("isHidden") is True, raws[k].get("parentGroupName")) for n, k in names.items()}
+    out = []
+    for name, box in boxes.items():
+        raw = raws[names[name]]
+        if "visualGroup" not in raw:
+            visual = parse_visual_json(names[name], raw)
+            visual.box = box
+            visual.chain = chain_of(states, name)
+            out.append(visual)
+    return out
 
 
 class PbipProject:
@@ -459,15 +517,23 @@ class PbipProject:
     def stem(path: Path) -> str:
         return path.name.rsplit(".", 1)[0]
 
-    def model_for_report(self, report_dir: Path) -> Optional[Path]:
+    def model_for_report(self, report_dir: Path) -> Path | None:
         pbir = report_dir / "definition.pbir"
         if pbir.exists():
             try:
-                ref = json.loads(pbir.read_text(encoding="utf-8")).get("datasetReference", {}).get("byPath", {}).get("path")
+                ref = (
+                    json.loads(pbir.read_text(encoding="utf-8"))
+                    .get("datasetReference", {})
+                    .get("byPath", {})
+                    .get("path")
+                )
                 if ref:
-                    candidate = (report_dir / ref).resolve()
-                    if candidate.exists():
-                        return candidate
+                    # the project file isn't trusted: compare names, never look at the path it gives
+                    # (\\server\share would send that server the person's Windows sign-in)
+                    wanted = Path(os.path.normpath(report_dir / ref))
+                    for m in self.model_dirs:
+                        if Path(os.path.normpath(m)) == wanted:
+                            return m
             except json.JSONDecodeError:
                 pass
         same = [m for m in self.model_dirs if self.stem(m) == self.stem(report_dir)]
@@ -492,15 +558,18 @@ class PbipProject:
         return found
 
     def visuals(self, report_dir: Path, page_id: str) -> list[VisualDef]:
-        visuals_dir = report_dir / "definition" / "pages" / page_id / "visuals"
-        out = []
+        pages_dir = report_dir / "definition" / "pages"
+        if not pages_dir.exists() or page_id not in {p.name for p in pages_dir.iterdir()}:
+            raise ValueError(f"page {page_id} not found")
+        visuals_dir = pages_dir / page_id / "visuals"
         if not visuals_dir.exists():
-            return out
+            return []
+        raws = {}
         for vdir in sorted(p for p in visuals_dir.iterdir() if p.is_dir()):
             vjson = vdir / "visual.json"
             if vjson.exists():
-                out.append(parse_visual_json(vdir.name, json.loads(vjson.read_text(encoding="utf-8"))))
-        return out
+                raws[vdir.name] = json.loads(vjson.read_text(encoding="utf-8"))
+        return parse_visuals(raws)
 
     def model(self, model_dir: Path) -> tuple[list[TmdlTable], list[TmdlRelationship]]:
         key = str(model_dir)
@@ -524,110 +593,3 @@ def column_id(table: str, column: str) -> str:
 
 def measure_id(name: str) -> str:
     return f"[{name}]"
-
-
-class PbipConnector(BIConnector):
-    """Offline Power BI connector over a PBIP folder: metadata + lineage,
-    no data values."""
-
-    platform_name = "powerbi"
-
-    def __init__(self, project_dir: Path):
-        self.project = PbipProject(Path(project_dir))
-        self._report_dirs = {self.project.stem(r): r for r in self.project.report_dirs}
-        self._model_dirs = {self.project.stem(m): m for m in self.project.model_dirs}
-
-    def capabilities(self) -> ConnectorCapabilities:
-        return ConnectorCapabilities(
-            metadata_api=CapabilityStatus.NOT_AVAILABLE,
-            execute_query=CapabilityStatus.UNSUPPORTED,
-            pbip_tmdl=CapabilityStatus.CAPABLE,
-            visual_export=CapabilityStatus.CAPABLE,
-            visual_data=CapabilityStatus.UNSUPPORTED,
-            notes=["Offline PBIP project: full metadata and lineage, but no data values. Reconcile values using "
-                   "exported files."],
-        )
-
-    def get_workspaces(self) -> list[Workspace]:
-        return [Workspace(id="pbip", name=self.project.root.name)]
-
-    def get_reports(self, workspace_id: str) -> list[Report]:
-        out = []
-        for stem, rdir in self._report_dirs.items():
-            model_dir = self.project.model_for_report(rdir)
-            out.append(Report(id=stem, name=stem, workspace_id=workspace_id,
-                              model_id=self.project.stem(model_dir) if model_dir else ""))
-        return out
-
-    def get_pages(self, report_id: str) -> list[Page]:
-        return [Page(id=pid, report_id=report_id, name=name) for pid, name in self.project.pages(self._report(report_id))]
-
-    def visual_definitions(self, report_id: str, page_id: str) -> list[VisualDef]:
-        return self.project.visuals(self._report(report_id), page_id)
-
-    def get_visuals(self, report_id: str, page_id: str) -> list[Visual]:
-        return [
-            Visual(
-                id=v.id, report_id=report_id, page_id=page_id, title=v.title, visual_type=v.visual_type,
-                measure_ids=[measure_id(f.property) if f.kind == "measure" else column_id(f.entity, f.property)
-                             for f in v.measures] + [column_id(f.entity, f.property) for f in v.group_by],
-            )
-            for v in self.visual_definitions(report_id, page_id)
-        ]
-
-    def get_semantic_model(self, model_id: str) -> SemanticModel:
-        self._model(model_id)
-        return SemanticModel(id=model_id, name=model_id, workspace_id="pbip")
-
-    def _tables(self, model_id: str) -> tuple[list[TmdlTable], list[TmdlRelationship]]:
-        return self.project.model(self._model(model_id))
-
-    def get_tables(self, model_id: str) -> list[Table]:
-        tables, _ = self._tables(model_id)
-        return [Table(id=t.name, model_id=model_id, name=t.name, source_ref=t.source) for t in tables]
-
-    def get_columns(self, model_id: str, table_id: str) -> list[Column]:
-        tables, _ = self._tables(model_id)
-        for t in tables:
-            if t.name == table_id:
-                return [Column(id=column_id(t.name, c.name), table_id=t.name, name=c.name, data_type=c.data_type) for c in t.columns]
-        return []
-
-    def get_measures(self, model_id: str) -> list[Measure]:
-        tables, _ = self._tables(model_id)
-        names = [m.name for t in tables for m in t.measures]
-        columns_by_table = {t.name: {c.name for c in t.columns} for t in tables}
-        out = []
-        for t in tables:
-            for m in t.measures:
-                refs = extract_references(m.expression, names, columns_by_table, home_table=t.name)
-                out.append(Measure(
-                    id=measure_id(m.name), model_id=model_id, name=m.name, dax_expression=m.expression, table_id=t.name,
-                    depends_on_measure_ids=sorted(measure_id(n) for n in refs.measures if n != m.name),
-                    depends_on_column_ids=sorted(column_id(tb, c) for tb, c in refs.columns),
-                    dependency_source="parsed",
-                ))
-        return out
-
-    def get_relationships(self, model_id: str) -> list[Relationship]:
-        _, rels = self._tables(model_id)
-        return [r.to_relationship(model_id) for r in rels]
-
-    def execute_query(self, model_id: str, dax_query: str) -> QueryResult:
-        raise CapabilityError("An offline PBIP project can't run queries — use exported files.")
-
-    def get_visual_data(self, report_id: str, page_id: str, visual_id: str, filters: list[FilterContext]) -> QueryResult:
-        raise CapabilityError(
-            "An offline PBIP project has no data values. Export the visual's data (… > Export data) and upload it, "
-            "or export the visual's data from Power BI and add that file."
-        )
-
-    def _report(self, report_id: str) -> Path:
-        if report_id not in self._report_dirs:
-            raise KeyError(f"report {report_id} not found in PBIP project")
-        return self._report_dirs[report_id]
-
-    def _model(self, model_id: str) -> Path:
-        if model_id not in self._model_dirs:
-            raise KeyError(f"semantic model {model_id} not found in PBIP project")
-        return self._model_dirs[model_id]

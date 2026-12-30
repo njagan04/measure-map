@@ -3,6 +3,7 @@ Impact analysis engine (Section 21, Module 9; Section 22, Impact Risk
 Scoring). Answers spec Question 3: "What will break if I change this?" —
 e.g. what breaks if a column such as Stock[Buying Price] is deleted?
 """
+
 from __future__ import annotations
 
 from app.engine import joins
@@ -53,13 +54,18 @@ def analyze_impact(store: GraphStore, target_node_id: str) -> ImpactResult:
         page = store.get_node(store.get_node(visual.id).parent_id or "")
         report = store.get_node(page.parent_id) if page and page.parent_id else None
         if report and report.id not in found:
-            found[report.id] = AffectedNode(id=report.id, name=report.name, type=NodeType.REPORT.value, depth=visual.depth + 2)
+            found[report.id] = AffectedNode(
+                id=report.id, name=report.name, type=NodeType.REPORT.value, depth=visual.depth + 2
+            )
 
     # A relationship key is rarely named in a formula, but losing it breaks
     # everything that combines the two tables.
     rels = joins.touching(store, target_node_id)
-    maybe = [AffectedNode(id=n.id, name=n.name, type=n.type.value, depth=1)
-             for n in joins.relying_on(store, rels) if n.id not in found and n.id != target_node_id]
+    maybe = [
+        AffectedNode(id=n.id, name=n.name, type=n.type.value, depth=1)
+        for n in joins.relying_on(store, rels)
+        if n.id not in found and n.id != target_node_id
+    ]
 
     by_type = {t: sorted(n.id for n in found.values() if n.type == t.value) for t in _REPORTED}
     score = sum(_WEIGHTS[t] * len(by_type[t]) for t in _WEIGHTS)
@@ -77,12 +83,16 @@ def analyze_impact(store: GraphStore, target_node_id: str) -> ImpactResult:
         else f"{target.name}: no dependents found in the current graph."
     )
     if rels:
-        explanation = (f"{target.name}: used in {len(rels)} relationship(s): {'; '.join(joins.describe(r) for r in rels)}. "
-                       + (explanation.split(": ", 1)[1] if found else "No formula or visual uses it directly."))
+        explanation = (
+            f"{target.name}: used in {len(rels)} relationship(s): {'; '.join(joins.describe(r) for r in rels)}. "
+            + (explanation.split(": ", 1)[1] if found else "No formula or visual uses it directly.")
+        )
         if maybe:
             visuals = sum(n.type == NodeType.VISUAL.value for n in maybe)
-            explanation += (f" {visuals} visual(s) and {len(maybe) - visuals} measure(s) combine tables through it "
-                            "and may be affected.")
+            explanation += (
+                f" {visuals} visual(s) and {len(maybe) - visuals} measure(s) combine tables through it "
+                "and may be affected."
+            )
         level = weakest(level, Confidence.INFERRED)
     if cut_at:
         explanation += f" Stopped at depth {_MAX_DEPTH} — there may be further dependents."

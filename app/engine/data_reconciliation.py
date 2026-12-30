@@ -13,11 +13,12 @@ Power BI", "this month's export vs last month's", etc. It:
     to "why don't these totals agree?" is quantified, not guessed,
   - hands off to the driver and hypothesis engines for the "why".
 """
+
 from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
-from typing import Any, Optional
+from typing import Any
 
 from app.engine import hypotheses as hypothesis_engine
 from app.engine.values import is_blank, normalize_key, parse_number
@@ -41,7 +42,7 @@ ALL_KEY = ("__all__",)
 @dataclass
 class _Group:
     display: list[Any]
-    values: list[Optional[float]]
+    values: list[float | None]
     count: int = 1
 
 
@@ -76,17 +77,24 @@ def validate_config(left: Dataset, right: Dataset, config: ReconciliationConfig)
         raise ValueError("Invalid reconciliation config: " + "; ".join(problems))
 
 
-def _collect(ds: Dataset, key_cols: list[str], value_cols: list[str], filters: dict[str, list[Any]],
-             config: ReconciliationConfig, scale: float) -> SideStats:
-    stats = SideStats(name=ds.name, rows_in=len(ds.rows), unparsed=[0] * len(value_cols),
-                      unparsed_examples=[[] for _ in value_cols])
+def _collect(
+    ds: Dataset,
+    key_cols: list[str],
+    value_cols: list[str],
+    filters: dict[str, list[Any]],
+    config: ReconciliationConfig,
+    scale: float,
+) -> SideStats:
+    stats = SideStats(
+        name=ds.name, rows_in=len(ds.rows), unparsed=[0] * len(value_cols), unparsed_examples=[[] for _ in value_cols]
+    )
     wanted = {col: {normalize_key(v, config.case_insensitive_keys) for v in vals} for col, vals in filters.items()}
     for row in ds.rows:
         if any(normalize_key(row.get(col), config.case_insensitive_keys) not in vals for col, vals in wanted.items()):
             continue
         stats.rows_after_filter += 1
         key = tuple(normalize_key(row.get(c), config.case_insensitive_keys) for c in key_cols) if key_cols else ALL_KEY
-        parsed: list[Optional[float]] = []
+        parsed: list[float | None] = []
         for i, col in enumerate(value_cols):
             raw = row.get(col)
             number = parse_number(raw)
@@ -106,9 +114,7 @@ def _collect(ds: Dataset, key_cols: list[str], value_cols: list[str], filters: d
         group.count += 1
         if config.aggregate == "first":
             continue
-        group.values = [
-            a if b is None else (b if a is None else a + b) for a, b in zip(group.values, parsed)
-        ]
+        group.values = [a if b is None else (b if a is None else a + b) for a, b in zip(group.values, parsed)]
     return stats
 
 
@@ -116,8 +122,7 @@ def reconcile_datasets(
     left: Dataset,
     right: Dataset,
     config: ReconciliationConfig,
-    reconciliation_id: str,
-    name: Optional[str] = None,
+    name: str | None = None,
 ) -> DataReconciliation:
     validate_config(left, right, config)
     key_left = [p.left for p in config.key_columns]
@@ -138,7 +143,9 @@ def reconcile_datasets(
         for i, vc in enumerate(config.value_columns):
             lv = lg.values[i] if lg else None
             rv = rg.values[i] if rg else None
-            cells.append(_compare(lv, rv, vc.tolerance_abs, vc.tolerance_pct, config.treat_blank_as_zero, bool(lg and rg)))
+            cells.append(
+                _compare(lv, rv, vc.tolerance_abs, vc.tolerance_pct, config.treat_blank_as_zero, bool(lg and rg))
+            )
         if lg is None:
             status = "ONLY_RIGHT"
         elif rg is None:
@@ -147,13 +154,15 @@ def reconcile_datasets(
             status = "MATCH"
         else:
             status = "MISMATCH"
-        rows.append(ResultRow(
-            keys={label: _display(v) for label, v in zip(key_labels, display)},
-            status=status,
-            cells=cells,
-            left_rows=lg.count if lg else 0,
-            right_rows=rg.count if rg else 0,
-        ))
+        rows.append(
+            ResultRow(
+                keys={label: _display(v) for label, v in zip(key_labels, display)},
+                status=status,
+                cells=cells,
+                left_rows=lg.count if lg else 0,
+                right_rows=rg.count if rg else 0,
+            )
+        )
 
     order = {"MISMATCH": 0, "ONLY_LEFT": 1, "ONLY_RIGHT": 1, "MATCH": 2}
     rows.sort(key=lambda r: (order[r.status], -max((abs(c.difference) for c in r.cells), default=0.0)))
@@ -190,44 +199,50 @@ def reconcile_datasets(
                     mismatched += 1
         bridge.total = total_right - total_left
         diff = total_right - total_left
-        value_summaries.append(ValueSummary(
-            label=vc.display(),
-            left_column=vc.left,
-            right_column=vc.right,
-            total_left=total_left,
-            total_right=total_right,
-            difference=diff,
-            difference_pct=(diff / abs(total_left) * 100) if abs(total_left) > _EPS else None,
-            mismatched_rows=mismatched,
-            bridge=bridge,
-        ))
+        value_summaries.append(
+            ValueSummary(
+                label=vc.display(),
+                left_column=vc.left,
+                right_column=vc.right,
+                total_left=total_left,
+                total_right=total_right,
+                difference=diff,
+                difference_pct=(diff / abs(total_left) * 100) if abs(total_left) > _EPS else None,
+                mismatched_rows=mismatched,
+                bridge=bridge,
+            )
+        )
 
     warnings: list[str] = []
     confidence = Confidence.VERIFIED
-    for side, stats, cols in (("left", ls, val_left), ("right", rs, val_right)):
+    for _side, stats, cols in (("left", ls, val_left), ("right", rs, val_right)):
         for col, n, examples in zip(cols, stats.unparsed, stats.unparsed_examples):
             if n:
-                warnings.append(f"{n} value(s) in {stats.name} column '{col}' are not numbers and were treated as blank "
-                                f"(e.g. {', '.join(examples[:3])}).")
+                warnings.append(
+                    f"{n} value(s) in {stats.name} column '{col}' are not numbers and were treated as blank "
+                    f"(e.g. {', '.join(examples[:3])})."
+                )
                 confidence = Confidence.PARTIALLY_VERIFIED
         if stats.duplicate_rows and config.key_columns:
             how = "kept the first row" if config.aggregate == "first" else "summed"
-            warnings.append(f"{stats.name}: {stats.duplicate_rows} row(s) shared a key with another row and were {how}.")
+            warnings.append(
+                f"{stats.name}: {stats.duplicate_rows} row(s) shared a key with another row and were {how}."
+            )
             if config.aggregate == "first":
                 confidence = Confidence.PARTIALLY_VERIFIED
         if stats.rows_after_filter < stats.rows_in:
             warnings.append(f"{stats.name}: filters kept {stats.rows_after_filter} of {stats.rows_in} rows.")
         if stats.rows_after_filter == 0:
-            warnings.append(f"{stats.name} has no rows to compare" + (" after filters — check the filter values." if stats.rows_in else "."))
+            warnings.append(
+                f"{stats.name} has no rows to compare"
+                + (" after filters — check the filter values." if stats.rows_in else ".")
+            )
             confidence = Confidence.UNAVAILABLE
     if not config.key_columns:
         warnings.append("No key columns: grand totals were compared, not individual rows.")
 
     result = DataReconciliation(
-        reconciliation_id=reconciliation_id,
         name=name or f"{left.name} vs {right.name}",
-        left_dataset_id=left.dataset_id,
-        right_dataset_id=right.dataset_id,
         left_name=left.name,
         right_name=right.name,
         config=config,
@@ -239,14 +254,18 @@ def reconcile_datasets(
         warnings=warnings,
         confidence=confidence,
     )
-    result.drivers = [d for i in range(n_values) for d in dimension_drivers(rows, key_labels, i, value_summaries[i].label)] \
-        if config.key_columns else []
+    result.drivers = (
+        [d for i in range(n_values) for d in dimension_drivers(rows, key_labels, i, value_summaries[i].label)]
+        if config.key_columns
+        else []
+    )
     result.hypotheses = hypothesis_engine.generate(result, ls, rs)
     return result
 
 
-def _compare(lv: Optional[float], rv: Optional[float], tol_abs: float, tol_pct: float,
-             blank_as_zero: bool, both_sides: bool) -> CellDiff:
+def _compare(
+    lv: float | None, rv: float | None, tol_abs: float, tol_pct: float, blank_as_zero: bool, both_sides: bool
+) -> CellDiff:
     diff = (rv or 0.0) - (lv or 0.0)
     pct = (diff / abs(lv) * 100) if lv not in (None, 0) and abs(lv) > _EPS else None
     if not both_sides:
@@ -257,7 +276,9 @@ def _compare(lv: Optional[float], rv: Optional[float], tol_abs: float, tol_pct: 
         within = False
     else:
         # relative epsilon: summing thousands of 2-dp amounts drifts by ~1e-7
-        threshold = max(tol_abs, abs(lv or 0.0) * tol_pct / 100.0) + max(_EPS, 1e-9 * max(abs(lv or 0.0), abs(rv or 0.0)))
+        threshold = max(tol_abs, abs(lv or 0.0) * tol_pct / 100.0) + max(
+            _EPS, 1e-9 * max(abs(lv or 0.0), abs(rv or 0.0))
+        )
         within = abs(diff) <= threshold
     return CellDiff(left=lv, right=rv, difference=diff, difference_pct=pct, within_tolerance=within)
 

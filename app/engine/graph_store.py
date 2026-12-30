@@ -8,11 +8,11 @@ swappable later for Neo4j/whatever without changing anything upstream,
 because engine code only calls these methods, never touches storage
 directly.
 """
+
 from __future__ import annotations
 
 from collections import defaultdict
-
-from typing import Callable, Iterable, Optional
+from collections.abc import Callable, Iterable
 
 from app.models.graph import Edge, EdgeType, Node
 
@@ -20,8 +20,8 @@ from app.models.graph import Edge, EdgeType, Node
 class GraphStore:
     def __init__(self) -> None:
         self._nodes: dict[str, Node] = {}
-        self._out_edges: dict[str, list[Edge]] = defaultdict(list)   # source_id -> edges
-        self._in_edges: dict[str, list[Edge]] = defaultdict(list)    # target_id -> edges
+        self._out_edges: dict[str, list[Edge]] = defaultdict(list)  # source_id -> edges
+        self._in_edges: dict[str, list[Edge]] = defaultdict(list)  # target_id -> edges
         self._edge_keys: set[tuple[str, str, str, str]] = set()
         # ids claimed by two different node types (e.g. a table called 'report'
         # vs the report node): the first one is kept and the clash recorded
@@ -68,28 +68,34 @@ class GraphStore:
     def incoming(self, node_id: str) -> list[Edge]:
         return self._in_edges.get(node_id, [])
 
-    def upstream(self, node_id: str, max_depth: int = 10,
-                 edge_types: Optional[Iterable[EdgeType]] = None) -> list[tuple[Edge, int]]:
+    def upstream(
+        self, node_id: str, max_depth: int = 10, edge_types: Iterable[EdgeType] | None = None
+    ) -> list[tuple[Edge, int]]:
         """Everything this node depends on (walk outgoing edges), with depth."""
         return self.upstream_walk(node_id, max_depth, edge_types)[0]
 
-    def upstream_walk(self, node_id: str, max_depth: int = 10,
-                      edge_types: Optional[Iterable[EdgeType]] = None) -> tuple[list[tuple[Edge, int]], list[str]]:
+    def upstream_walk(
+        self, node_id: str, max_depth: int = 10, edge_types: Iterable[EdgeType] | None = None
+    ) -> tuple[list[tuple[Edge, int]], list[str]]:
         """upstream() plus the nodes where max_depth cut the walk short."""
         return self._walk(node_id, max_depth, self._filtered(self.outgoing, edge_types), lambda e: e.target_id)
 
-    def downstream(self, node_id: str, max_depth: int = 10,
-                   edge_types: Optional[Iterable[EdgeType]] = None) -> list[tuple[Edge, int]]:
+    def downstream(
+        self, node_id: str, max_depth: int = 10, edge_types: Iterable[EdgeType] | None = None
+    ) -> list[tuple[Edge, int]]:
         """Everything that depends on this node (walk incoming edges), with depth."""
         return self.downstream_walk(node_id, max_depth, edge_types)[0]
 
-    def downstream_walk(self, node_id: str, max_depth: int = 10,
-                        edge_types: Optional[Iterable[EdgeType]] = None) -> tuple[list[tuple[Edge, int]], list[str]]:
+    def downstream_walk(
+        self, node_id: str, max_depth: int = 10, edge_types: Iterable[EdgeType] | None = None
+    ) -> tuple[list[tuple[Edge, int]], list[str]]:
         """downstream() plus the nodes where max_depth cut the walk short."""
         return self._walk(node_id, max_depth, self._filtered(self.incoming, edge_types), lambda e: e.source_id)
 
     @staticmethod
-    def _filtered(fn: Callable[[str], list[Edge]], edge_types: Optional[Iterable[EdgeType]]) -> Callable[[str], list[Edge]]:
+    def _filtered(
+        fn: Callable[[str], list[Edge]], edge_types: Iterable[EdgeType] | None
+    ) -> Callable[[str], list[Edge]]:
         if edge_types is None:
             return fn
         allowed = set(edge_types)

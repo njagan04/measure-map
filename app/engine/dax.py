@@ -3,25 +3,29 @@ DAX helpers: which columns and measures an expression uses. This is what
 gives measure -> column lineage. The references are parsed from the text, so
 they are marked INFERRED in the graph.
 """
+
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass, field
-from typing import Iterable, Optional
 
 # One pass over the text, so a "//" inside a string, a "--" inside 'Quoted
 # Table' or an apostrophe inside [Column Name] can't be mistaken for a
 # comment or delimiter (stripping comments with a regex first got this wrong).
-_TOKEN = re.compile(r"""
+_TOKEN = re.compile(
+    r"""
     (?P<str>"(?:[^"]|"")*"?)
   | (?P<cmt>//[^\n]*|--[^\n]*|/\*.*?(?:\*/|\Z))
   | (?P<qt>'(?:[^']|'')+')
-  | (?P<br>\[(?:[^\]]|\]\])*\])
+  | (?P<br>\[(?:[^\]]|\]\])*(?:\]|(?<!\])\Z))
   | (?P<num>\d+(?:\.\d*)?(?:[eE][+-]?\d+)?|\.\d+)
   | (?P<word>[A-Za-z_][\w.]*)
   | (?P<ws>\s+)
   | (?P<other>.)
-""", re.S | re.X)
+""",
+    re.S | re.X,
+)
 _FIELD = re.compile(r"^\s*(?:'((?:[^']|'')+)'|([^\['][^\[]*?))\s*\[((?:[^\]]|\]\])+)\]\s*$", re.S)
 _FIELD_LOOSE = re.compile(r"^\s*(?:'((?:[^']|'')+)'|([^\['][^\[]*?))\s*\[(.+)\]\s*$", re.S)  # unescaped ids: T[a]b]
 
@@ -31,17 +35,66 @@ _INTERVALS = {"year", "quarter", "month", "week", "day", "hour", "minute", "seco
 _INTERVAL_FUNCS = {"DATEADD", "DATESINPERIOD", "PARALLELPERIOD", "DATEDIFF", "EDATE", "STARTOFPERIOD", "ENDOFPERIOD"}
 _DATA_TYPES = {"integer", "double", "string", "boolean", "currency", "datetime"}
 # Iterators: the table argument (index) gives bare [col] references in later arguments their row context.
-_ROW_CONTEXT_ARG = {f: 0 for f in (
-    "SUMX", "AVERAGEX", "MINX", "MAXX", "COUNTX", "COUNTAX", "MEDIANX", "PRODUCTX", "CONCATENATEX", "RANKX", "FILTER",
-    "ADDCOLUMNS", "SELECTCOLUMNS", "GENERATE", "GENERATEALL", "STDEVX.P", "STDEVX.S", "VARX.P", "VARX.S", "GEOMEANX",
-    "PERCENTILEX.INC", "PERCENTILEX.EXC", "SUMMARIZE", "GROUPBY")} | {"TOPN": 1}
+_ROW_CONTEXT_ARG = {
+    f: 0
+    for f in (
+        "SUMX",
+        "AVERAGEX",
+        "MINX",
+        "MAXX",
+        "COUNTX",
+        "COUNTAX",
+        "MEDIANX",
+        "PRODUCTX",
+        "CONCATENATEX",
+        "RANKX",
+        "FILTER",
+        "ADDCOLUMNS",
+        "SELECTCOLUMNS",
+        "GENERATE",
+        "GENERATEALL",
+        "STDEVX.P",
+        "STDEVX.S",
+        "VARX.P",
+        "VARX.S",
+        "GEOMEANX",
+        "PERCENTILEX.INC",
+        "PERCENTILEX.EXC",
+        "SUMMARIZE",
+        "GROUPBY",
+    )
+} | {"TOPN": 1}
 # Table functions that hand their input table on, so SUMX(FILTER(Sales, ..), [Qty]) still iterates Sales.
-_PASSTHROUGH_ARG = {f: 0 for f in (
-    "", "FILTER", "CALCULATETABLE", "ALL", "ALLNOBLANKROW", "ALLSELECTED", "ALLEXCEPT", "ALLCROSSFILTERED", "VALUES",
-    "DISTINCT", "RELATEDTABLE", "KEEPFILTERS", "ADDCOLUMNS")} | {"TOPN": 1, "SAMPLE": 1}
+_PASSTHROUGH_ARG = {
+    f: 0
+    for f in (
+        "",
+        "FILTER",
+        "CALCULATETABLE",
+        "ALL",
+        "ALLNOBLANKROW",
+        "ALLSELECTED",
+        "ALLEXCEPT",
+        "ALLCROSSFILTERED",
+        "VALUES",
+        "DISTINCT",
+        "RELATEDTABLE",
+        "KEEPFILTERS",
+        "ADDCOLUMNS",
+    )
+} | {"TOPN": 1, "SAMPLE": 1}
 # Functions whose string-literal arguments name new columns ("Rev" in ADDCOLUMNS(.., "Rev", [Sales])).
-_COLUMN_CREATORS = {"ADDCOLUMNS", "SELECTCOLUMNS", "SUMMARIZE", "SUMMARIZECOLUMNS", "GROUPBY", "ROW", "DATATABLE",
-                    "SUBSTITUTEWITHINDEX", "ADDMISSINGITEMS"}
+_COLUMN_CREATORS = {
+    "ADDCOLUMNS",
+    "SELECTCOLUMNS",
+    "SUMMARIZE",
+    "SUMMARIZECOLUMNS",
+    "GROUPBY",
+    "ROW",
+    "DATATABLE",
+    "SUBSTITUTEWITHINDEX",
+    "ADDMISSINGITEMS",
+}
 _CTOR_COLUMN = re.compile(r"value\d*$")  # {..} constructors / GENERATESERIES name their columns [Value], [Value1]..
 
 
@@ -49,7 +102,7 @@ _CTOR_COLUMN = re.compile(r"value\d*$")  # {..} constructors / GENERATESERIES na
 class DaxReferences:
     columns: set[tuple[str, str]] = field(default_factory=set)  # (table, column)
     measures: set[str] = field(default_factory=set)
-    tables: set[str] = field(default_factory=set)               # whole-table references, e.g. COUNTROWS(Sales)
+    tables: set[str] = field(default_factory=set)  # whole-table references, e.g. COUNTROWS(Sales)
     unresolved: set[str] = field(default_factory=set)
 
 
@@ -57,20 +110,9 @@ def tokenize(expression: str) -> list[tuple[str, str, int]]:
     """(kind, text, offset) tokens, whitespace and comments dropped."""
     if not isinstance(expression, str):
         return []
-    return [(m.lastgroup, m.group(), m.start()) for m in _TOKEN.finditer(expression) if m.lastgroup not in ("ws", "cmt")]
-
-
-def strip_comments(expression: str) -> str:
-    if not isinstance(expression, str):
-        return ""
-    return _TOKEN.sub(lambda m: " " if m.lastgroup == "cmt" else m.group(), expression)
-
-
-def strip_noise(expression: str) -> str:
-    """Comments removed and string contents blanked (for keyword sniffing)."""
-    if not isinstance(expression, str):
-        return ""
-    return _TOKEN.sub(lambda m: " " if m.lastgroup == "cmt" else '""' if m.lastgroup == "str" else m.group(), expression)
+    return [
+        (m.lastgroup, m.group(), m.start()) for m in _TOKEN.finditer(expression) if m.lastgroup not in ("ws", "cmt")
+    ]
 
 
 def _unbracket(token: str) -> str:
@@ -85,11 +127,12 @@ def _unquote(token: str) -> str:
 class _Frame:
     """One open ( or { while walking tokens — just enough structure to know
     which table an iterator walks and which strings name new columns."""
-    func: str                         # upper-cased function name, "" for bare parentheses, "{" for constructors
+
+    func: str  # upper-cased function name, "" for bare parentheses, "{" for constructors
     arg: int = 0
-    items: int = 0                    # tokens/calls seen in the current argument
-    first: Optional[tuple[str, str]] = None
-    arg_table: Optional[str] = None   # the current argument, if it is (or evaluates to) exactly one model table
+    items: int = 0  # tokens/calls seen in the current argument
+    first: tuple[str, str] | None = None
+    arg_table: str | None = None  # the current argument, if it is (or evaluates to) exactly one model table
     tables: dict[int, str] = field(default_factory=dict)
 
     def end_arg(self, local_cols: set[str]) -> None:
@@ -98,7 +141,7 @@ class _Frame:
         if self.items == 1 and self.first and self.first[0] == "str" and self.func in _COLUMN_CREATORS:
             local_cols.add(self.first[1][1:-1].replace('""', '"').lower())
 
-    def result_table(self) -> Optional[str]:
+    def result_table(self) -> str | None:
         idx = _PASSTHROUGH_ARG.get(self.func)
         return None if idx is None else self.tables.get(idx)
 
@@ -107,7 +150,7 @@ def extract_references(
     expression: str,
     measure_names: Iterable[str],
     columns_by_table: dict[str, set[str]],
-    home_table: Optional[str] = None,
+    home_table: str | None = None,
 ) -> DaxReferences:
     """Resolve every [x] / Table[x] reference in a DAX expression against
     the model's known measures and columns. DAX names are case-insensitive;
@@ -117,11 +160,14 @@ def extract_references(
     tables = {t.lower(): t for t in columns_by_table}
     cols = {t: {c.lower(): c for c in cs} for t, cs in columns_by_table.items()}
     refs = DaxReferences()
-    var_names = {toks[i + 1][1].lower() for i in range(len(toks) - 1)
-                 if toks[i][0] == "word" and toks[i][1].lower() == "var" and toks[i + 1][0] == "word"}
+    var_names = {
+        toks[i + 1][1].lower()
+        for i in range(len(toks) - 1)
+        if toks[i][0] == "word" and toks[i][1].lower() == "var" and toks[i + 1][0] == "word"
+    }
     local_cols: set[str] = set()
     constructor = False
-    bare: list[tuple[str, list[str]]] = []   # deferred: a local column may be defined after its first use
+    bare: list[tuple[str, list[str]]] = []  # deferred: a local column may be defined after its first use
     stack = [_Frame(func="")]
 
     def item(kind: str, text: str) -> _Frame:
@@ -165,9 +211,13 @@ def extract_references(
         if kind == "br":
             item(kind, text)
             # innermost iterator first: SUMX(Returns, [Qty]) is Returns[Qty] even in a measure homed elsewhere
-            context = [f.tables[_ROW_CONTEXT_ARG[f.func]] for f in reversed(stack)
-                       if f.func in _ROW_CONTEXT_ARG and f.arg > _ROW_CONTEXT_ARG[f.func]
-                       and _ROW_CONTEXT_ARG[f.func] in f.tables]
+            context = [
+                f.tables[_ROW_CONTEXT_ARG[f.func]]
+                for f in reversed(stack)
+                if f.func in _ROW_CONTEXT_ARG
+                and f.arg > _ROW_CONTEXT_ARG[f.func]
+                and _ROW_CONTEXT_ARG[f.func] in f.tables
+            ]
             bare.append((_unbracket(text), context))
             i = skip_variation(i + 1)
             continue
@@ -190,9 +240,13 @@ def extract_references(
             real = None
             if kind == "qt":
                 real = tables.get(_unquote(text).lower())
-            elif kind == "word" and low not in var_names and low not in _NOT_TABLE \
-                    and not (low in _INTERVALS and top.func in _INTERVAL_FUNCS) \
-                    and not (low in _DATA_TYPES and top.func == "DATATABLE"):
+            elif (
+                kind == "word"
+                and low not in var_names
+                and low not in _NOT_TABLE
+                and not (low in _INTERVALS and top.func in _INTERVAL_FUNCS)
+                and not (low in _DATA_TYPES and top.func == "DATATABLE")
+            ):
                 real = tables.get(low)
             if real:
                 refs.tables.add(real)

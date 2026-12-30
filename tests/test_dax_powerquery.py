@@ -1,9 +1,10 @@
-"""DAX reference extraction, DAX explanations and Power Query source
+"""DAX reference extraction and Power Query source
 detection on the tricky inputs found in real reports."""
+
 from __future__ import annotations
 
+from app.connectors.pbip import parse_tmdl_table
 from app.engine.dax import column_ref, extract_references, parse_field
-from app.engine.dax_explain import explain
 from app.engine.powerquery import parse_m
 
 COLS = {"Sales": {"Amount", "Qty", "Size [cm]"}, "Date": {"Date", "Year"}}
@@ -43,21 +44,14 @@ def test_escaped_bracket_in_column_names_round_trips():
     assert parse_field(column_ref("Sales", "Size [cm]")) == ("Sales", "Size [cm]")
 
 
-def test_explanations_handle_divide_alternate_and_nested_vars():
-    assert "(0 instead when [Margin] is zero)" in explain("DIVIDE([Total Sales], [Margin], 0)")
-    # 'Return' inside a bracketed name is not the RETURN keyword
-    assert explain("VAR x = [Return Rate] RETURN x * 2") == "First works out x = [Return Rate]. Then returns x * 2."
-    assert explain('IF([Margin]>0, "https://x.com", [Total Sales])').endswith('otherwise [Total Sales].')
-
-
 def test_power_query_navigation_and_commented_sources():
-    m = '''let
+    m = """let
     // Source = Sql.Database("old-server", "OldDb"),
     Source = Sql.Databases("srv"),
     Db = Source{[Name="dw",Kind="Database"]}[Data],
     T = Db{[Schema="rds",Item="budget"]}[Data]
 in
-    T'''
+    T"""
     info = parse_m(m, [])
     assert len(info.sources) == 1
     s = info.sources[0]
@@ -65,6 +59,28 @@ in
 
 
 def test_power_query_column_access_is_not_a_query_reference():
-    info = parse_m('let Source = Table.AddColumn(job_margin_raw, "x", each List.Average([job_margin])) in Source',
-                   ["job_margin", "job_margin_raw"])
+    info = parse_m(
+        'let Source = Table.AddColumn(job_margin_raw, "x", each List.Average([job_margin])) in Source',
+        ["job_margin", "job_margin_raw"],
+    )
     assert info.referenced_queries == ["job_margin_raw"]
+
+
+def test_dax_reference_extraction():
+    refs = extract_references(
+        "DIVIDE([Stock Value], SUMX(Stock, Stock[Quantity] * [Buying Price])) // [Ignored]",
+        measure_names=["Stock Value"],
+        columns_by_table={"Stock": {"Quantity", "Buying Price"}},
+        home_table="Stock",
+    )
+    assert refs.measures == {"Stock Value"}
+    assert refs.columns == {("Stock", "Quantity"), ("Stock", "Buying Price")}
+
+
+def test_tmdl_multiline_measure():
+    t = parse_tmdl_table(
+        "table Sales\n\n\tmeasure 'Margin %' =\n\t\t\tDIVIDE(\n\t\t\t\t[Margin],\n\t\t\t\t[Revenue])\n\t\tformatString: 0%\n\n\tcolumn Amount\n\t\tdataType: decimal\n"
+    )
+    assert t.name == "Sales" and t.measures[0].name == "Margin %"
+    assert "DIVIDE" in t.measures[0].expression and "formatString" not in t.measures[0].expression
+    assert t.columns[0].data_type == "decimal"

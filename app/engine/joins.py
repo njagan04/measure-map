@@ -6,6 +6,7 @@ that combine tables through the join.
 The result is "may be affected", not certain: when several paths connect two
 tables, Power BI picks one and the file doesn't say which.
 """
+
 from __future__ import annotations
 
 from collections import defaultdict
@@ -29,8 +30,11 @@ def touching(store: GraphStore, node_id: str) -> list[Node]:
     node = store.get_node(node_id)
     if node is None or node.type not in (NodeType.COLUMN, NodeType.TABLE):
         return []
-    return [r for r in _relationships(store)
-            if node_id in (r.properties["from_column_id"], r.properties["to_column_id"]) or node_id in _tables(store, r)]
+    return [
+        r
+        for r in _relationships(store)
+        if node_id in (r.properties["from_column_id"], r.properties["to_column_id"]) or node_id in _tables(store, r)
+    ]
 
 
 def describe(rel: Node) -> str:

@@ -1,160 +1,143 @@
-"""
-Measure Map: the API behind the web app, for one person on their own computer.
+"""Measure Map: a Windows app that shows the lineage of a Power BI file and compares its numbers with Excel.
 
-Run both:  npm run dev   (in web/)
-Web app:   http://localhost:3000/
-API docs:  http://localhost:8000/docs
+The window shows the page in `app/ui`, which calls the methods of `Api`
+directly. There is no web server and no open port, and the page never gives
+a path: files are only picked in the Windows dialog or from the recent list.
 """
+
 from __future__ import annotations
 
-import logging
+import os
+import sys
+import threading
+from pathlib import Path
+from typing import Any
 
-from fastapi import Depends, FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, RedirectResponse
+from app.connectors.look import read_image
+from app.connectors.model_file import MODEL_FILES, LoadedModel
+from app.engine.data_reconciliation import reconcile_datasets
+from app.engine.extraction import build_graph
+from app.engine.graph_store import GraphStore
+from app.engine.library import Library
+from app.engine.mapping import suggest_mapping
+from app.engine.model_insights import build_overview
+from app.engine.trace import trace
+from app.models.data_reconciliation import ReconciliationConfig
+from app.sources.files import SUPPORTED_EXTENSIONS, list_sheets, read_dataset
 
-from app.api import connections, datasets, exports, files, investigations, model_files, recon, reconciliations, semantic, snapshots
-from app.connectors.base import CapabilityError, ConnectorError
-from app.errors import NotFoundError
-from app.local import require_local
-from app.sources.files import FileReadError
-from app.store.database import Store, get_store
-
-log = logging.getLogger("measure_map")
-WEB_URL = "http://localhost:3000"
-
-
-app = FastAPI(
-    title="Measure Map",
-    version="0.1.0",
-    description=(
-        "Understand a Power BI file on your own computer: lineage, impact and health check. "
-        "Reconcile its numbers against Excel and explain the differences."
-    ),
-)
-
-class _ErrorsAsJson:
-    """Unexpected errors become a JSON 500 *inside* the CORS layer, so the
-    browser can read them. (Starlette's own last-resort handler sits outside
-    CORS: its bare 500 has no CORS headers and the web app could only say
-    "can't reach the API", hiding the real reason.)"""
-
-    def __init__(self, app):
-        self.app = app
-
-    async def __call__(self, scope, receive, send):
-        if scope["type"] != "http":
-            return await self.app(scope, receive, send)
-        started = False
-
-        async def send_wrapper(message):
-            nonlocal started
-            if message["type"] == "http.response.start":
-                started = True
-            await send(message)
-
-        try:
-            await self.app(scope, receive, send_wrapper)
-        except Exception as exc:  # noqa: BLE001
-            log.exception("Unhandled error on %s %s", scope.get("method"), scope.get("path"))
-            if started:
-                raise
-            await JSONResponse(status_code=500, content={"detail": f"Server error: {type(exc).__name__}: {exc}"})(scope, receive, send)
+UI = Path(__file__).parent / "ui" / "index.html"
+SHOWN_ROWS = 1000  # the page gets slow with more
+SIDES = ("left", "right")
 
 
-# order matters: added first = inner, so errors are caught before CORS adds its headers
-app.add_middleware(_ErrorsAsJson)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[WEB_URL, "http://127.0.0.1:3000"],
-    allow_methods=["*"],
-    allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
-)
+def data_folder() -> Path:
+    custom = os.environ.get("MEASURE_MAP_DATA_DIR")
+    return Path(custom) if custom else Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Measure Map"
 
 
-# ------------------------------------------------------------ error mapping
-@app.exception_handler(KeyError)
-async def _not_found(request: Request, exc: KeyError) -> JSONResponse:
-    message = str(exc.args[0]) if exc.args else "not found"
-    if isinstance(exc, NotFoundError) or message.endswith("not found"):
-        return JSONResponse(status_code=404, content={"detail": message})
-    # a bare KeyError is a bug, not a missing object: log it and say so
-    log.error("Unhandled KeyError on %s %s", request.method, request.url.path, exc_info=exc)
-    return JSONResponse(status_code=500, content={"detail": f"Internal error (missing key {message!r}) — see the server log."})
+class Api:
+    """What the page can call. Names starting with _ are not reachable from it."""
+
+    def __init__(self, folder: Path, start: Path | None = None):
+        self._library = Library(folder)
+        self._lock = threading.Lock()  # one file is read at a time
+        self._window: Any = None
+        self._start = start
+        self._path: Path | None = None
+        self._model: LoadedModel | None = None
+        self._graph: GraphStore | None = None
+        self._files: dict[str, Path] = {}
+
+    # ------------------------------------------------------- power bi file
+    def start(self) -> dict | None:
+        """The file given when the app was started (dropped on its icon), or the open one when the page is loaded again."""
+        path, self._start = self._start or self._path, None
+        return self._load(path) if path else None
+
+    def recent(self) -> list[dict]:
+        return self._library.recent()
+
+    def open(self) -> dict | None:
+        path = self._pick("Power BI files", MODEL_FILES)
+        return self._load(path) if path else None
+
+    def open_recent(self, file_id: str) -> dict:
+        return self._load(self._library.path(file_id))
+
+    def forget(self, file_id: str) -> list[dict]:
+        self._library.forget(file_id)
+        return self.recent()
+
+    def refresh(self) -> dict:
+        if self._path is None:
+            raise ValueError("Open a Power BI file first.")
+        return self._load(self._path, reread=True)
+
+    def trace(self, node_id: str) -> dict:
+        if self._graph is None:
+            raise ValueError("Open a Power BI file first.")
+        return trace(self._graph, node_id)
+
+    def _load(self, path: Path, reread: bool = False) -> dict:
+        with self._lock:
+            model = self._library.load(path, reread)
+            graph = build_graph(model)
+            overview = build_overview(model, graph)
+            self._path, self._model, self._graph = path, model, graph
+        return overview
+
+    def image(self, name: str) -> str | None:
+        """An image of the report itself: a background or a logo."""
+        return read_image(self._path, name) if self._path and self._path.exists() else None
+
+    # ------------------------------------------------------------ compare
+    def compare_pick(self, side: str) -> dict | None:
+        if side not in SIDES:
+            raise ValueError("Pick the left or the right file.")
+        path = self._pick("Excel and CSV files", sorted(SUPPORTED_EXTENSIONS))
+        if path is None:
+            return None
+        sheets = [s.name for s in list_sheets(path)]
+        self._files[side] = path
+        return {"name": path.name, "sheets": sheets}
+
+    def compare(self, sheets: dict[str, str | None], config: dict | None = None) -> dict:
+        """Compare the two picked files. Without a config the columns are matched by name and content."""
+        if set(self._files) != set(SIDES):
+            raise ValueError("Pick both files first.")
+        # read again each time, so a corrected workbook only needs saving
+        left, right = (read_dataset(self._files[s], sheets.get(s)) for s in SIDES)
+        chosen = ReconciliationConfig.model_validate(config) if config else suggest_mapping(left, right).config
+        out: dict[str, Any] = {
+            "columns": {"left": left.column_names(), "right": right.column_names()},
+            "config": chosen.model_dump(mode="json"),
+            "notes": left.warnings + right.warnings,
+            "result": None,
+        }
+        if chosen.value_columns:
+            result = reconcile_datasets(left, right, chosen)
+            out["result"] = result.model_dump(mode="json", exclude={"rows", "config"}) | {
+                "keys": result.key_labels(),
+                "values": result.value_labels(),
+                "rows": [r.model_dump(mode="json") for r in result.rows[:SHOWN_ROWS]],
+                "row_count": len(result.rows),
+            }
+        return out
+
+    # ------------------------------------------------------------ dialogs
+    def _pick(self, label: str, extensions: list[str] | tuple[str, ...]) -> Path | None:
+        import webview
+
+        kinds = (f"{label} ({';'.join('*' + e for e in extensions)})",)
+        picked = self._window.create_file_dialog(webview.FileDialog.OPEN, file_types=kinds)
+        return Path(picked[0]) if picked else None
 
 
-@app.exception_handler(FileNotFoundError)
-async def _missing_path(_: Request, exc: FileNotFoundError) -> JSONResponse:
-    # e.g. a PBIP folder that was moved or deleted after the connection was created
-    return JSONResponse(status_code=404, content={"detail": str(exc)})
+def main() -> None:
+    import webview
 
-
-@app.exception_handler(CapabilityError)
-async def _unsupported(_: Request, exc: CapabilityError) -> JSONResponse:
-    return JSONResponse(status_code=501, content={"detail": str(exc)})
-
-
-@app.exception_handler(NotImplementedError)
-async def _not_implemented(_: Request, exc: NotImplementedError) -> JSONResponse:
-    return JSONResponse(status_code=501, content={"detail": str(exc)})
-
-
-@app.exception_handler(ConnectorError)
-async def _connector_failed(_: Request, exc: ConnectorError) -> JSONResponse:
-    return JSONResponse(status_code=502, content={"detail": str(exc)})
-
-
-@app.exception_handler(FileReadError)
-async def _bad_file(_: Request, exc: FileReadError) -> JSONResponse:
-    return JSONResponse(status_code=400, content={"detail": str(exc)})
-
-
-@app.exception_handler(RuntimeError)
-async def _misconfigured(request: Request, exc: RuntimeError) -> JSONResponse:
-    log.error("Server error on %s %s: %s", request.method, request.url.path, exc)
-    return JSONResponse(status_code=500, content={"detail": str(exc)})
-
-
-@app.exception_handler(ValueError)
-async def _bad_input(_: Request, exc: ValueError) -> JSONResponse:
-    return JSONResponse(status_code=400, content={"detail": str(exc)})
-
-
-# this computer only: the API reads files by path, so nothing else may call it
-for module in (model_files, connections, semantic, files, datasets, recon, snapshots, reconciliations, investigations, exports):
-    app.include_router(module.router, dependencies=[Depends(require_local)])
-
-@app.get("/health", tags=["meta"])
-def health() -> dict:
-    return {"status": "ok"}
-
-
-@app.get("/stats", tags=["meta"], dependencies=[Depends(require_local)])
-def stats(store: Store = Depends(get_store)) -> dict:
-    runs = store.data_reconciliations.values()
-    invs = store.investigations.values()
-    open_statuses = {"OPEN", "INVESTIGATING"}
-    return {
-        "connections": len(store.connection_records),
-        "files": len(store.files),
-        "datasets": len(store.datasets),
-        "templates": len(store.definitions),
-        "reconciliations": len(runs),
-        "reconciliations_with_differences": sum(1 for r in runs if r.status != "MATCHED"),
-        "average_match_rate_pct": round(sum(r.summary.match_rate_pct for r in runs) / len(runs), 2) if runs else None,
-        "rows_compared": sum(r.summary.total_keys for r in runs),
-        "investigations": len(invs),
-        "open_investigations": sum(1 for i in invs if i.status.value in open_statuses),
-        "recent_runs": [
-            {"reconciliation_id": r.reconciliation_id, "name": r.name, "status": r.status,
-             "match_rate_pct": r.summary.match_rate_pct, "created_at": r.created_at,
-             "difference": r.value_summaries[0].difference if r.value_summaries else None}
-            for r in runs[:8]
-        ],
-    }
-
-
-@app.get("/", include_in_schema=False)
-def web_app() -> RedirectResponse:
-    return RedirectResponse(WEB_URL)
+    api = Api(data_folder(), Path(sys.argv[1]) if len(sys.argv) > 1 else None)
+    api._window = webview.create_window(
+        "Measure Map", UI.as_uri(), js_api=api, width=1440, height=880, min_size=(1000, 620), background_color="#f3f2f1"
+    )
+    webview.start(gui="edgechromium")
